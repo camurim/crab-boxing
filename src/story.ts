@@ -195,16 +195,14 @@ const FALLBACK_COORDS: readonly MapCoords[] = [
   { x: 0.18, y: 0.34 },
 ];
 
-/** Ordem geográfica sugerida pela rota no mapa até o Chefe Final em Bigodestão. */
-const PREFERRED_TOUR_ORDER: readonly string[] = [
-  'murim',
-  'papai',
-  'tete',
-  'nando',
-  'momo',
-  'juju',
-  'bigode',
-];
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 
 function resolveCountryName(fighter: FighterProfile): string {
   return fighter.countryName?.trim() || `Arena de ${fighter.name}`;
@@ -244,7 +242,8 @@ export function getStoryStageDifficulty(
 /**
  * Monta a campanha do Modo História a partir do lutador escolhido pelo jogador:
  * - Inclui todos os demais lutadores com país/mapa (ou todos os demais do elenco se customizado).
- * - Mantém o Bigode (Bigodestão) como Chefe Final por último (ou o último oponente caso o jogador escolha Bigode).
+ * - Sorteia aleatoriamente a ordem dos desafiantes (estilo Street Fighter II),
+ *   mantendo o Bigode (Bigodestão) como Chefe Final por último (ou o último sorteado caso o jogador escolha Bigode).
  */
 export function createStoryState(
   playerFighter: FighterProfile,
@@ -254,28 +253,16 @@ export function createStoryState(
   const worldWarriors = others.filter((f) => Boolean(f.countryName && f.mapCoords));
   const pool = worldWarriors.length >= 2 ? worldWarriors : others;
 
-  const sorted = [...pool].sort((a, b) => {
-    const aIsBoss = a.id === STORY_BOSS_ID;
-    const bIsBoss = b.id === STORY_BOSS_ID;
-    if (aIsBoss !== bIsBoss) {
-      return aIsBoss ? 1 : -1;
-    }
-    const idxA = PREFERRED_TOUR_ORDER.indexOf(a.id);
-    const idxB = PREFERRED_TOUR_ORDER.indexOf(b.id);
-    if (idxA !== -1 && idxB !== -1) {
-      return idxA - idxB;
-    }
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return 0;
-  });
+  const boss = pool.find((f) => f.id === STORY_BOSS_ID);
+  const challengers = shuffleArray(pool.filter((f) => f.id !== STORY_BOSS_ID));
+  const ordered = boss ? [...challengers, boss] : challengers;
 
-  const opponents: StoryOpponentEntry[] = sorted.map((fighter, idx) => ({
+  const opponents: StoryOpponentEntry[] = ordered.map((fighter, idx) => ({
     fighter,
     stageNumber: idx + 1,
     countryName: resolveCountryName(fighter),
     mapCoords: resolveMapCoords(fighter, idx),
-    isFinalBoss: idx === sorted.length - 1,
+    isFinalBoss: idx === ordered.length - 1,
     status: idx === 0 ? 'current' : 'pending',
   }));
 

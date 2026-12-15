@@ -2156,7 +2156,9 @@ function drawPreviewPanel(
   ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.fillStyle = ready ? '#86efac' : '#cbd5e1';
   let hint: string;
-  if (mode === '1p_cpu') {
+  if (mode === 'story') {
+    hint = '◀ A/D ou ←/→ ▶ escolher · Espaço/Enter iniciar';
+  } else if (mode === '1p_cpu') {
     if (playerId === 1) {
       hint = ready ? 'Esc para voltar · Aguardando CPU' : '◀ A/D ou ←/→ ▶ · Espaço/Enter pronto';
     } else {
@@ -2185,6 +2187,104 @@ function drawPreviewPanel(
           : '◀ ← / → ▶ escolher · Enter / L pronto';
   }
   ctx.fillText(hint, x + w / 2, y + h - 16);
+
+  ctx.restore();
+}
+
+function drawStoryMysteryOpponentPanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  animTime: number
+): void {
+  const pulse = (Math.sin(animTime * 4) + 1) * 0.5;
+
+  ctx.save();
+  ctx.fillStyle = '#0f1722';
+  ctx.strokeStyle = '#2b394d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('TURNÊ MUNDIAL · CPU', x + 18, y + 24);
+
+  ctx.textAlign = 'right';
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('ALEATÓRIO', x + w - 18, y + 24);
+
+  // Medalhão circular "em branco" com interrogação pulsante
+  const cx = x + w / 2;
+  const cy = y + 92;
+  ctx.fillStyle = '#09101a';
+  ctx.strokeStyle = `rgba(255, 209, 102, ${0.35 + pulse * 0.4})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 48px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = `rgba(255, 209, 102, ${0.55 + pulse * 0.45})`;
+  ctx.fillText('?', cx, cy + 2);
+
+  // Nome oculto + badge
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillText('???', cx, y + 158);
+
+  const badgeW = 196;
+  const badgeH = 22;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cx - badgeW / 2, y + 174, badgeW, badgeH, 11);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('ADVERSÁRIO MISTERIOSO', cx, y + 185);
+
+  ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#7dd3fc';
+  ctx.fillText('Revelado no Mapa-Múndi', cx, y + 210);
+
+  // Área de ringue em branco/misteriosa (sem revelar lutador)
+  const arenaX = x + 18;
+  const arenaY = y + 225;
+  const arenaW = w - 36;
+  const arenaH = 88;
+  ctx.fillStyle = '#0c1622';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.roundRect(arenaX, arenaY, arenaW, arenaH, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.font = '800 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#64748b';
+  ctx.fillText('6 PAÍSES · ORDEM ALEATÓRIA', cx, arenaY + arenaH / 2 - 10);
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('ATÉ O CHEFE FINAL', cx, arenaY + arenaH / 2 + 12);
+
+  ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('Escolha seu lutador para iniciar a turnê', cx, y + h - 14);
 
   ctx.restore();
 }
@@ -2270,21 +2370,32 @@ export function renderSelectScreen(
   ctx.fillStyle = '#ffd166';
   ctx.fillText('VS', WORLD_WIDTH / 2, panelY + 135);
 
-  drawPreviewPanel(
-    ctx,
-    WORLD_WIDTH - 40 - panelW,
-    panelY,
-    panelW,
-    panelH,
-    2,
-    p2Profile,
-    selectState.p2Ready,
-    selectState.animTime,
-    assets,
-    selectState.mode,
-    selectState.difficulty,
-    p2Active
-  );
+  if (selectState.mode === 'story') {
+    drawStoryMysteryOpponentPanel(
+      ctx,
+      WORLD_WIDTH - 40 - panelW,
+      panelY,
+      panelW,
+      panelH,
+      selectState.animTime
+    );
+  } else {
+    drawPreviewPanel(
+      ctx,
+      WORLD_WIDTH - 40 - panelW,
+      panelY,
+      panelW,
+      panelH,
+      2,
+      p2Profile,
+      selectState.p2Ready,
+      selectState.animTime,
+      assets,
+      selectState.mode,
+      selectState.difficulty,
+      p2Active
+    );
+  }
 
   // Faixa de seleção do elenco (roster)
   const rosterY = 424;
@@ -2300,7 +2411,7 @@ export function renderSelectScreen(
     const profile = roster[i];
     const cx = startX + i * (cardW + gap);
     const isP1 = i === selectState.p1Index;
-    const isP2 = i === selectState.p2Index;
+    const isP2 = selectState.mode !== 'story' && i === selectState.p2Index;
 
     ctx.save();
     ctx.fillStyle = isP1 || isP2 ? '#1b2838' : '#101722';
