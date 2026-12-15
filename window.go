@@ -2,13 +2,67 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
+	"time"
 )
 
-func findAppRuntime() string {
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.max <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= t.max {
+		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
+		return len(p), nil
+	}
+	if len(t.buf)+len(p) > t.max {
+		overflow := len(t.buf) + len(p) - t.max
+		t.buf = append(t.buf[overflow:], p...)
+	} else {
+		t.buf = append(t.buf, p...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(string(t.buf))
+}
+
+func findAppRuntimes() []string {
+	var found []string
+	seen := make(map[string]bool)
+
+	addPath := func(path string) {
+		if path == "" {
+			return
+		}
+		key := path
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			key = resolved
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		found = append(found, path)
+	}
+
 	switch runtime.GOOS {
 	case "windows":
 		candidates := []string{
@@ -23,13 +77,13 @@ func findAppRuntime() string {
 		for _, path := range candidates {
 			if path != "" {
 				if _, err := os.Stat(path); err == nil {
-					return path
+					addPath(path)
 				}
 			}
 		}
 		for _, bin := range []string{"msedge", "chrome", "brave"} {
 			if p, err := exec.LookPath(bin); err == nil {
-				return p
+				addPath(p)
 			}
 		}
 
@@ -42,7 +96,7 @@ func findAppRuntime() string {
 		}
 		for _, path := range candidates {
 			if _, err := os.Stat(path); err == nil {
-				return path
+				addPath(path)
 			}
 		}
 
@@ -52,56 +106,100 @@ func findAppRuntime() string {
 			"google-chrome-stable",
 			"chromium",
 			"chromium-browser",
+			"brave",
 			"brave-browser",
 			"microsoft-edge",
+			"microsoft-edge-stable",
+			"vivaldi",
+			"vivaldi-stable",
+			"ungoogled-chromium",
 		} {
 			if p, err := exec.LookPath(bin); err == nil {
-				return p
+				addPath(p)
 			}
 		}
 	}
-	return ""
+	return found
+}
+
+func launchChromiumRuntime(runtimeBin, url string, debug bool) error {
+	profileDir, err := os.MkdirTemp("", "crab-boxing-window-*")
+	if err != nil {
+		return fmt.Errorf("erro ao criar perfil temporário da janela: %w", err)
+	}
+	defer os.RemoveAll(profileDir)
+
+	args := []string{
+		fmt.Sprintf("--app=%s", url),
+		fmt.Sprintf("--user-data-dir=%s", profileDir),
+		"--window-size=1160,840",
+		"--class=crab-boxing",
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-extensions",
+		"--disable-sync",
+		"--disable-background-networking",
+		"--autoplay-policy=no-user-gesture-required",
+	}
+	if runtime.GOOS == "linux" {
+		args = append(args, "--ozone-platform-hint=auto")
+	}
+	if debug {
+		args = append(args, "--auto-open-devtools-for-tabs")
+	}
+
+	cmd := exec.Command(runtimeBin, args...)
+	outputBuf := &tailBuffer{max: 8192}
+	if debug {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = io.MultiWriter(os.Stderr, outputBuf)
+	} else {
+		cmd.Stdout = outputBuf
+		cmd.Stderr = outputBuf
+	}
+
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("erro ao iniciar %s: %w", runtimeBin, err)
+	}
+
+	if err := cmd.Wait(); err != nil {
+		details := outputBuf.String()
+		if details != "" {
+			return fmt.Errorf("falha ao executar %s (%w):\n%s", runtimeBin, err, details)
+		}
+		return fmt.Errorf("falha ao executar %s (%w; execute com -debug para mais detalhes)", runtimeBin, err)
+	}
+	return nil
 }
 
 func runDesktopWindow(url string, debug bool) error {
-	runtimeBin := findAppRuntime()
-	if runtimeBin != "" {
-		profileDir, err := os.MkdirTemp("", "crab-boxing-window-*")
-		if err != nil {
-			return fmt.Errorf("erro ao criar perfil temporário da janela: %w", err)
-		}
-		defer os.RemoveAll(profileDir)
-
-		args := []string{
-			fmt.Sprintf("--app=%s", url),
-			fmt.Sprintf("--user-data-dir=%s", profileDir),
-			"--window-size=1160,840",
-			"--class=crab-boxing",
-			"--no-first-run",
-			"--no-default-browser-check",
-			"--disable-extensions",
-			"--disable-sync",
-			"--disable-background-networking",
-			"--autoplay-policy=no-user-gesture-required",
-		}
-		if debug {
-			args = append(args, "--auto-open-devtools-for-tabs")
-		}
-
-		cmd := exec.Command(runtimeBin, args...)
-		// Mantém o terminal limpo de logs internos do motor gráfico
-		if debug {
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-		}
-
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("erro ao iniciar janela do jogo: %w", err)
-		}
-		return cmd.Wait()
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return fmt.Errorf("nenhuma sessão gráfica detectada (DISPLAY e WAYLAND_DISPLAY vazios); execute em uma sessão X11/Wayland ou use -server")
 	}
 
-	// Fallback caso não haja runtime Chromium/Edge instalado
+	runtimes := findAppRuntimes()
+	var runtimeErrs []string
+
+	for _, runtimeBin := range runtimes {
+		start := time.Now()
+		err := launchChromiumRuntime(runtimeBin, url, debug)
+		if err == nil {
+			return nil
+		}
+		runtimeErrs = append(runtimeErrs, err.Error())
+		// Se o navegador ficou aberto por tempo relevante e depois encerrou com erro,
+		// não tenta abrir outra janela por cima — apenas reporta o erro.
+		if time.Since(start) >= 5*time.Second {
+			return fmt.Errorf("%s", strings.Join(runtimeErrs, "\n"))
+		}
+		log.Printf("Aviso: %v", err)
+	}
+
+	if len(runtimeErrs) > 0 {
+		log.Printf("Tentando abrir no navegador padrão do sistema como fallback...")
+	}
+
+	// Fallback caso não haja runtime Chromium/Edge instalado ou todos falhem ao iniciar
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
@@ -111,9 +209,45 @@ func runDesktopWindow(url string, debug bool) error {
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("não foi possível abrir a janela do jogo (%w)", err)
+
+	fallbackBuf := &tailBuffer{max: 4096}
+	if debug {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = io.MultiWriter(os.Stderr, fallbackBuf)
+	} else {
+		cmd.Stdout = fallbackBuf
+		cmd.Stderr = fallbackBuf
 	}
+
+	if err := cmd.Start(); err != nil {
+		if len(runtimeErrs) > 0 {
+			return fmt.Errorf("não foi possível abrir a janela do jogo.\nTentativas:\n- %s\n- fallback (%s): %w", strings.Join(runtimeErrs, "\n- "), cmd.Path, err)
+		}
+		return fmt.Errorf("não foi possível abrir a janela do jogo (%s: %w)", cmd.Path, err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			details := fallbackBuf.String()
+			msg := fmt.Sprintf("fallback (%s) falhou (%v)", cmd.Path, err)
+			if details != "" {
+				msg = fmt.Sprintf("%s:\n%s", msg, details)
+			}
+			if len(runtimeErrs) > 0 {
+				return fmt.Errorf("não foi possível abrir a janela do jogo.\nTentativas:\n- %s\n- %s", strings.Join(runtimeErrs, "\n- "), msg)
+			}
+			return fmt.Errorf("não foi possível abrir a janela do jogo: %s", msg)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		// Comando de fallback permaneceu rodando (ex.: navegador aberto em primeiro plano)
+	}
+
 	fmt.Printf("Aberto no navegador padrão (%s). Pressione Ctrl+C para encerrar.\n", url)
 	select {}
 }
