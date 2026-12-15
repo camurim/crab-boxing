@@ -75,7 +75,7 @@ func runDesktopWindow(url string, debug bool) error {
 		args := []string{
 			fmt.Sprintf("--app=%s", url),
 			fmt.Sprintf("--user-data-dir=%s", profileDir),
-			"--window-size=900,675",
+			"--window-size=1160,840",
 			"--class=crab-boxing",
 			"--no-first-run",
 			"--no-default-browser-check",

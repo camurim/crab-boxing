@@ -240,15 +240,29 @@ function setupCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
     throw new Error('Não foi possível inicializar o contexto 2D do Canvas.');
   }
 
-  const applyDpr = (): void => {
+  const applyResolution = (): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(WORLD_WIDTH * dpr);
-    canvas.height = Math.round(WORLD_HEIGHT * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const rect = canvas.getBoundingClientRect();
+    const cssWidth = rect.width > 0 ? rect.width : WORLD_WIDTH;
+    const cssHeight = rect.height > 0 ? rect.height : WORLD_HEIGHT;
+
+    const pixelWidth = Math.max(WORLD_WIDTH, Math.round(cssWidth * dpr));
+    const pixelHeight = Math.max(WORLD_HEIGHT, Math.round(cssHeight * dpr));
+
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
+
+    ctx.setTransform(pixelWidth / WORLD_WIDTH, 0, 0, pixelHeight / WORLD_HEIGHT, 0, 0);
   };
 
-  applyDpr();
-  window.addEventListener('resize', applyDpr);
+  applyResolution();
+  window.addEventListener('resize', applyResolution);
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => applyResolution());
+    ro.observe(canvas);
+  }
   return ctx;
 }
 
@@ -286,7 +300,28 @@ function bootstrap(): void {
   const tournamentLan = new TournamentLanSession();
 
   const muteBtn = document.getElementById('mute-btn');
+  const fullscreenBtn = document.getElementById('fullscreen-btn');
   const gamepadStatusEl = document.getElementById('gamepad-status');
+
+  const syncFullscreenButton = (): void => {
+    if (fullscreenBtn instanceof HTMLButtonElement) {
+      const isFs = Boolean(document.fullscreenElement);
+      fullscreenBtn.textContent = isFs ? '✕ Sair Tela Cheia' : '⛶ Tela Cheia';
+    }
+  };
+
+  if (fullscreenBtn instanceof HTMLButtonElement) {
+    fullscreenBtn.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+      fullscreenBtn.blur();
+    });
+    document.addEventListener('fullscreenchange', syncFullscreenButton);
+    syncFullscreenButton();
+  }
 
   const syncMuteButton = (): void => {
     if (muteBtn instanceof HTMLButtonElement) {
