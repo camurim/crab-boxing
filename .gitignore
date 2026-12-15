@@ -1,0 +1,22 @@
+# Dependências
+node_modules/
+
+# Builds estáticos e binários Go
+web/dist/
+dist/
+dist-bin/
+.vite/
+crab-boxing
+crab-boxing.exe
+crab-boxing-*
+
+# Logs e arquivos temporários
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Editores / IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/

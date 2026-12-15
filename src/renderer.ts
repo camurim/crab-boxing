@@ -1,0 +1,3606 @@
+import type { CpuDifficulty } from './ai';
+import type { AssetManager } from './assets';
+import {
+  FIGHTER_CONSTANTS,
+  HUD_HEIGHT,
+  RING,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  getFighterGeometry,
+  getPunchExtension,
+  type ArmGeometry,
+  type Fighter,
+  type FighterProfile,
+  type GameState,
+  type VisualStyle,
+} from './physics';
+import {
+  countFighterDuplicates,
+  findMatchById,
+  getByeCountForPlayers,
+  resolveMatchFighterProfiles,
+  type BracketMatch,
+  type TournamentMode,
+  type TournamentState,
+} from './tournament';
+
+export type GameMode = '1p_cpu' | '2p_local' | 'lan_host' | 'lan_client';
+export type MenuItemId = '1p_cpu' | '2p_local' | 'lan' | 'tournament';
+
+export interface RenderOptions {
+  muted: boolean;
+  p1Tag?: string;
+  p2Tag?: string;
+  spectatorBanner?: string;
+  tournamentMatch?: boolean;
+  isGrandFinal?: boolean;
+  grandFinalBannerTimer?: number;
+}
+
+export interface MainMenuState {
+  selectedIndex: number;
+  difficulty: CpuDifficulty;
+  tournamentSubmode: TournamentMode;
+  noticeText: string | null;
+  noticeTimer: number;
+  animTime: number;
+}
+
+export interface LanLobbyState {
+  phase: 'choose' | 'hosting' | 'connecting';
+  selectedIndex: number;
+  hostUrl: string;
+  statusMessage: string | null;
+  errorMessage: string | null;
+  animTime: number;
+}
+
+export interface SelectScreenState {
+  mode: GameMode;
+  difficulty: CpuDifficulty;
+  p1Index: number;
+  p2Index: number;
+  p1Ready: boolean;
+  p2Ready: boolean;
+  animTime: number;
+}
+
+const VISUAL_HEAD_RADIUS = FIGHTER_CONSTANTS.headRadius;
+
+const ARM_TYPE_TAGLINES: Record<string, string> = {
+  sleeve: 'Clássico',
+  muscular: 'Marombado',
+  hairy: 'Peludo',
+  classic: 'Genérico',
+};
+
+function getFighterTagline(profile: FighterProfile): string {
+  return profile.tagline || ARM_TYPE_TAGLINES[profile.visualStyle.armType] || 'Arcade';
+}
+
+function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function drawCircularPortrait(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  image: HTMLImageElement | null,
+  profile: FighterProfile,
+  facing: 1 | -1,
+  borderColor: string,
+  hitFlashTimer = 0
+): void {
+  const isFlashing = hitFlashTimer > 0;
+  const flashPhase = Math.floor(performance.now() * 0.03) % 2 === 0;
+  const flashColor = flashPhase ? '#ef4444' : '#facc15';
+
+  // Leve vibração no ícone do HUD ao levar golpe no nariz
+  const jitterX = isFlashing ? (flashPhase ? -2 : 2) : 0;
+  const jitterY = isFlashing ? (flashPhase ? 1.5 : -1.5) : 0;
+  const x = cx + jitterX;
+  const y = cy + jitterY;
+
+  ctx.save();
+
+  // Moldura externa estilo arcade
+  ctx.beginPath();
+  ctx.arc(x, y, radius + 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#05080f';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = '#15202e';
+  ctx.fill();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radius - 1.5, 0, Math.PI * 2);
+  ctx.clip();
+
+  ctx.save();
+  if (image) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(x, y);
+    if (facing === -1) {
+      ctx.scale(-1, 1);
+    }
+    const size = radius * 2.15;
+    ctx.drawImage(image, -size / 2, -size / 2, size, size);
+  } else {
+    const scale = (radius * 0.78) / VISUAL_HEAD_RADIUS;
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    drawProceduralHead(ctx, 0, 0, facing, profile, isFlashing, false);
+  }
+  ctx.restore();
+
+  // Piscada rápida em vermelho/amarelo sobre o ícone ao sofrer golpe no nariz
+  if (isFlashing) {
+    ctx.fillStyle = flashColor;
+    ctx.globalAlpha = 0.42;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Anel principal arcade da moldura
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.lineWidth = isFlashing ? 3.5 : 2.8;
+  ctx.strokeStyle = isFlashing ? flashColor : borderColor;
+  ctx.stroke();
+
+  // Reflexo arcade sutil no topo da moldura
+  ctx.beginPath();
+  ctx.arc(x, y, radius - 1.5, -Math.PI * 0.82, -Math.PI * 0.18);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawTrophyIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale = 1
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  // Alças laterais
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(-9, -3, 4.5, Math.PI * 0.5, Math.PI * 1.5);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(9, -3, 4.5, -Math.PI * 0.5, Math.PI * 0.5);
+  ctx.stroke();
+
+  // Taça principal
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#0a0f1a';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(-9, -10);
+  ctx.lineTo(9, -10);
+  ctx.quadraticCurveTo(8, 2, 0, 4);
+  ctx.quadraticCurveTo(-8, 2, -9, -10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Haste e base
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(-2.2, 3.5, 4.4, 5.5);
+  ctx.fillStyle = '#b45309';
+  ctx.fillRect(-7, 8.5, 14, 3.5);
+  ctx.strokeRect(-7, 8.5, 14, 3.5);
+
+  ctx.restore();
+}
+
+function drawCrownIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale = 1
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#0a0f1a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-16, 8);
+  ctx.lineTo(-19, -8);
+  ctx.lineTo(-7, -1);
+  ctx.lineTo(0, -13);
+  ctx.lineTo(7, -1);
+  ctx.lineTo(19, -8);
+  ctx.lineTo(16, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Joias na coroa
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(0, 2, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(-9, 3, 2, 0, Math.PI * 2);
+  ctx.arc(9, 3, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawSilverMedal(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale = 1
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  // Fita azul da medalha
+  ctx.fillStyle = '#2563eb';
+  ctx.strokeStyle = '#0a0f1a';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-8, -18);
+  ctx.lineTo(-2, -4);
+  ctx.lineTo(-10, -4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(8, -18);
+  ctx.lineTo(10, -4);
+  ctx.lineTo(2, -4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Disco de prata
+  ctx.beginPath();
+  ctx.arc(0, 4, 12, 0, Math.PI * 2);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = '#0a0f1a';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 4, 8.5, 0, Math.PI * 2);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#1e293b';
+  ctx.fillText('2', 0, 5);
+
+  ctx.restore();
+}
+
+function drawHud(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const [p1, p2] = state.fighters;
+  const p1Accent = p1.profile.visualStyle.gloveColor || '#38bdf8';
+  const p2Accent = p2.profile.visualStyle.gloveColor || '#ff6b4a';
+
+  ctx.fillStyle = '#0b1017';
+  ctx.fillRect(0, 0, WORLD_WIDTH, HUD_HEIGHT);
+
+  ctx.fillStyle = options.isGrandFinal ? '#d97706' : '#1f2a38';
+  ctx.fillRect(0, HUD_HEIGHT - 3, WORLD_WIDTH, 3);
+
+  // Ícone HUD P1 (esquerda) com fallback inteligente (headHud -> headNormal -> vetorial)
+  const p1HudImg = assets.getHeadHud(p1.profile.id);
+  drawCircularPortrait(ctx, 46, 38, 25, p1HudImg, p1.profile, 1, p1Accent, p1.hitFlashTimer);
+
+  // Placar P1
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#38bdf8';
+  const p1Tag = options.p1Tag ?? 'P1';
+  ctx.fillText(`${p1Tag} · ${p1.name.toUpperCase()}`, 82, 20);
+
+  ctx.font = '800 36px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#f8fafc';
+  const p1ScoreText = p1.score >= 100 ? 'KO' : p1.score.toString().padStart(2, '0');
+  ctx.fillText(p1ScoreText, 82, 50);
+
+  const barWidth = 130;
+  const barHeight = 6;
+  ctx.fillStyle = '#1d2735';
+  ctx.fillRect(166, 38, barWidth, barHeight);
+  ctx.fillStyle = p1Accent;
+  ctx.fillRect(166, 38, barWidth * Math.min(1, p1.score / 100), barHeight);
+
+  // Barra de Especial P1 (0..100)
+  const p1SpecColor = p1.profile.special?.color || '#ffd166';
+  const pulse = Math.floor(performance.now() * 0.012) % 2 === 0;
+  ctx.fillStyle = '#151f2d';
+  ctx.fillRect(166, 51, barWidth, 7);
+  ctx.fillStyle = p1.isSpecialReady && pulse ? '#ffffff' : p1SpecColor;
+  ctx.fillRect(166, 51, barWidth * Math.min(1, p1.specialMeter / 100), 7);
+  ctx.strokeStyle = p1.isSpecialReady ? '#ffd166' : '#2c3c52';
+  ctx.lineWidth = p1.isSpecialReady ? 1.5 : 1;
+  ctx.strokeRect(166, 51, barWidth, 7);
+
+  ctx.textAlign = 'left';
+  ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = p1.isSpecialReady ? '#ffd166' : '#7e90a8';
+  ctx.fillText(
+    p1.isSpecialReady
+      ? '★ ESPECIAL PRONTO! (E / SHIFT)'
+      : `ESPECIAL ${Math.floor(p1.specialMeter)}%`,
+    166,
+    66
+  );
+
+  // Cronômetro central (2:00 regressivo)
+  ctx.textAlign = 'center';
+  const lowTime = state.timeRemaining <= 10 && state.status === 'playing';
+  const blink = lowTime && Math.floor(state.timeRemaining * 4) % 2 === 0;
+
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  if (options.isGrandFinal) {
+    drawTrophyIcon(ctx, WORLD_WIDTH / 2 - 58, 16, 0.72);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('GRANDE FINAL', WORLD_WIDTH / 2, 16);
+    drawTrophyIcon(ctx, WORLD_WIDTH / 2 + 58, 16, 0.72);
+  } else {
+    ctx.fillStyle = '#7e8fa6';
+    ctx.fillText('CRAB BOXING', WORLD_WIDTH / 2, 16);
+  }
+
+  ctx.font = '800 36px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = blink ? '#ff5c5c' : '#ffd166';
+  ctx.fillText(formatClock(state.timeRemaining), WORLD_WIDTH / 2, 46);
+
+  ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#64748b' : '#4ade80';
+  ctx.fillText(options.muted ? 'SOM: OFF' : 'SOM: ON', WORLD_WIDTH / 2, 66);
+
+  // Ícone HUD P2 (direita) com fallback inteligente (headHud -> headNormal -> vetorial)
+  const p2HudImg = assets.getHeadHud(p2.profile.id);
+  drawCircularPortrait(
+    ctx,
+    WORLD_WIDTH - 46,
+    38,
+    25,
+    p2HudImg,
+    p2.profile,
+    -1,
+    p2Accent,
+    p2.hitFlashTimer
+  );
+
+  // Placar P2
+  ctx.textAlign = 'right';
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ff8a6b';
+  const p2Tag = options.p2Tag ?? 'P2';
+  ctx.fillText(`${p2.name.toUpperCase()} · ${p2Tag}`, WORLD_WIDTH - 82, 20);
+
+  ctx.font = '800 36px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ff8a6b';
+  const p2ScoreText = p2.score >= 100 ? 'KO' : p2.score.toString().padStart(2, '0');
+  ctx.fillText(p2ScoreText, WORLD_WIDTH - 82, 50);
+
+  const p2BarX = WORLD_WIDTH - 166 - barWidth;
+  ctx.fillStyle = '#1d2735';
+  ctx.fillRect(p2BarX, 38, barWidth, barHeight);
+  const p2Fill = barWidth * Math.min(1, p2.score / 100);
+  ctx.fillStyle = p2Accent;
+  ctx.fillRect(p2BarX + (barWidth - p2Fill), 38, p2Fill, barHeight);
+
+  // Barra de Especial P2 (0..100)
+  const p2SpecColor = p2.profile.special?.color || '#ffd166';
+  const p2SpecFill = barWidth * Math.min(1, p2.specialMeter / 100);
+  ctx.fillStyle = '#151f2d';
+  ctx.fillRect(p2BarX, 51, barWidth, 7);
+  ctx.fillStyle = p2.isSpecialReady && pulse ? '#ffffff' : p2SpecColor;
+  ctx.fillRect(p2BarX + (barWidth - p2SpecFill), 51, p2SpecFill, 7);
+  ctx.strokeStyle = p2.isSpecialReady ? '#ffd166' : '#2c3c52';
+  ctx.lineWidth = p2.isSpecialReady ? 1.5 : 1;
+  ctx.strokeRect(p2BarX, 51, barWidth, 7);
+
+  ctx.textAlign = 'right';
+  ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = p2.isSpecialReady ? '#ffd166' : '#7e90a8';
+  ctx.fillText(
+    p2.isSpecialReady
+      ? '★ ESPECIAL PRONTO! (K / R-SHIFT)'
+      : `ESPECIAL ${Math.floor(p2.specialMeter)}%`,
+    p2BarX + barWidth,
+    66
+  );
+}
+
+function drawRing(ctx: CanvasRenderingContext2D): void {
+  ctx.fillStyle = '#14232e';
+  ctx.fillRect(0, HUD_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT - HUD_HEIGHT);
+
+  const apronPad = 24;
+  ctx.fillStyle = '#1b3545';
+  ctx.fillRect(
+    RING.left - apronPad,
+    RING.top - apronPad + 4,
+    RING.width + apronPad * 2,
+    RING.height + apronPad * 2 - 8
+  );
+
+  const grad = ctx.createRadialGradient(
+    RING.left + RING.width / 2,
+    RING.top + RING.height / 2,
+    40,
+    RING.left + RING.width / 2,
+    RING.top + RING.height / 2,
+    RING.width * 0.65
+  );
+  grad.addColorStop(0, '#369b63');
+  grad.addColorStop(1, '#247348');
+  ctx.fillStyle = grad;
+  ctx.fillRect(RING.left, RING.top, RING.width, RING.height);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 2;
+
+  const midX = RING.left + RING.width / 2;
+  const midY = RING.top + RING.height / 2;
+  ctx.beginPath();
+  ctx.moveTo(midX, RING.top + 16);
+  ctx.lineTo(midX, RING.bottom - 16);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(midX, midY, 58, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.beginPath();
+  ctx.arc(midX, midY, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = '#0e1720';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(RING.left, RING.top, RING.width, RING.height);
+
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(RING.left, RING.top, RING.width, RING.height);
+
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(RING.left + 1, RING.top + 1, RING.width - 2, RING.height - 2);
+  ctx.restore();
+
+  const corners: Array<{ x: number; y: number; color: string }> = [
+    { x: RING.left, y: RING.top, color: '#38bdf8' },
+    { x: RING.right, y: RING.top, color: '#f8fafc' },
+    { x: RING.left, y: RING.bottom, color: '#f8fafc' },
+    { x: RING.right, y: RING.bottom, color: '#ff6b4a' },
+  ];
+
+  for (const corner of corners) {
+    ctx.beginPath();
+    ctx.arc(corner.x, corner.y, 13, 0, Math.PI * 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(corner.x, corner.y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = corner.color;
+    ctx.fill();
+  }
+}
+
+// ============================================================================
+// CAMADA 1: Braços articulados customizáveis (sleeve / muscular / hairy / classic)
+// ============================================================================
+function drawMuscleSegment(
+  ctx: CanvasRenderingContext2D,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  thickness: number,
+  fillColor: string,
+  outlineColor: string
+): void {
+  const mx = (ax + bx) * 0.5;
+  const my = (ay + by) * 0.5;
+  const len = Math.hypot(bx - ax, by - ay);
+  const angle = Math.atan2(by - ay, bx - ax);
+
+  ctx.save();
+  ctx.translate(mx, my);
+  ctx.rotate(angle);
+
+  ctx.beginPath();
+  ctx.ellipse(0, 0, Math.max(8, len * 0.56), thickness * 0.68, 0, 0, Math.PI * 2);
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = outlineColor;
+  ctx.stroke();
+
+  // Sombra inferior para definição muscular
+  ctx.beginPath();
+  ctx.ellipse(0, thickness * 0.24, Math.max(4, len * 0.34), thickness * 0.2, 0, 0, Math.PI);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+  ctx.fill();
+
+  // Brilho muscular superior
+  ctx.beginPath();
+  ctx.ellipse(0, -thickness * 0.22, Math.max(4, len * 0.3), thickness * 0.18, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawArmHairTexture(
+  ctx: CanvasRenderingContext2D,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  scale: number,
+  hairColor: string
+): void {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy);
+  if (len < 6) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+
+  ctx.save();
+  ctx.strokeStyle = hairColor || '#3b2416';
+  ctx.globalAlpha = 0.8;
+  ctx.lineWidth = 1.45;
+  ctx.lineCap = 'round';
+
+  const steps = 6;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / (steps + 1);
+    const px = ax + dx * t;
+    const py = ay + dy * t;
+    for (const side of [-1, 1]) {
+      const offset = (2.2 + ((i * 3) % 3) * 1.4) * scale * side;
+      const sx = px + nx * offset;
+      const sy = py + ny * offset;
+      const ex = sx + nx * (2.6 * side) - ux * 3.2;
+      const ey = sy + ny * (2.6 * side) - uy * 3.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(sx + nx * (1.8 * side), sy + ny * (1.8 * side), ex, ey);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawStyledArm(
+  ctx: CanvasRenderingContext2D,
+  arm: ArmGeometry,
+  style: VisualStyle,
+  armSprite: HTMLImageElement | null,
+  facing: 1 | -1,
+  sideSign: -1 | 1,
+  isPowerPunch: boolean
+): void {
+  const scale = Math.max(0.75, Math.min(1.6, style.armScale || 1));
+
+  // Se houver sprite PNG customizado para o braço/luva, renderiza orientado do ombro até a luva
+  if (armSprite) {
+    const dx = arm.glove.x - arm.shoulder.x;
+    const dy = arm.glove.y - arm.shoulder.y;
+    const len = Math.hypot(dx, dy) + FIGHTER_CONSTANTS.gloveRadius;
+    const angle = Math.atan2(dy, dx);
+    const drawHeight = 28 * scale;
+
+    ctx.save();
+    ctx.translate(arm.shoulder.x, arm.shoulder.y);
+    ctx.rotate(angle);
+    if (sideSign * facing < 0) {
+      ctx.scale(1, -1);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(armSprite, -4, -drawHeight / 2, len + 4, drawHeight);
+
+    if (isPowerPunch && arm.extension > 0.2) {
+      ctx.beginPath();
+      ctx.arc(len - FIGHTER_CONSTANTS.gloveRadius, 0, FIGHTER_CONSTANTS.gloveRadius + 5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.35)';
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  const outlineColor = '#0a0f1a';
+  const baseWidth = 12 * scale;
+  const outlineWidth = baseWidth + 6.4;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (style.armType === 'muscular' || style.armType === 'hairy') {
+    drawMuscleSegment(
+      ctx,
+      arm.shoulder.x,
+      arm.shoulder.y,
+      arm.elbow.x,
+      arm.elbow.y,
+      baseWidth * 1.18,
+      style.armColor,
+      outlineColor
+    );
+    drawMuscleSegment(
+      ctx,
+      arm.elbow.x,
+      arm.elbow.y,
+      arm.glove.x,
+      arm.glove.y,
+      baseWidth * 1.04,
+      style.armColor,
+      outlineColor
+    );
+
+    if (style.armType === 'hairy') {
+      drawArmHairTexture(
+        ctx,
+        arm.shoulder.x,
+        arm.shoulder.y,
+        arm.elbow.x,
+        arm.elbow.y,
+        scale,
+        style.hairColor
+      );
+      drawArmHairTexture(
+        ctx,
+        arm.elbow.x,
+        arm.elbow.y,
+        arm.glove.x,
+        arm.glove.y,
+        scale,
+        style.hairColor
+      );
+    }
+  } else if (style.armType === 'sleeve') {
+    const cuffEdgeX = arm.elbow.x + (arm.glove.x - arm.elbow.x) * 0.62;
+    const cuffEdgeY = arm.elbow.y + (arm.glove.y - arm.elbow.y) * 0.62;
+
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = outlineWidth * 0.88;
+    ctx.beginPath();
+    ctx.moveTo(cuffEdgeX, cuffEdgeY);
+    ctx.lineTo(arm.glove.x, arm.glove.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = style.skinColor;
+    ctx.lineWidth = baseWidth * 0.82;
+    ctx.beginPath();
+    ctx.moveTo(cuffEdgeX, cuffEdgeY);
+    ctx.lineTo(arm.glove.x, arm.glove.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = outlineWidth * 1.2;
+    ctx.beginPath();
+    ctx.moveTo(arm.shoulder.x, arm.shoulder.y);
+    ctx.lineTo(arm.elbow.x, arm.elbow.y);
+    ctx.lineTo(cuffEdgeX, cuffEdgeY);
+    ctx.stroke();
+
+    ctx.strokeStyle = style.armColor;
+    ctx.lineWidth = baseWidth * 1.24;
+    ctx.beginPath();
+    ctx.moveTo(arm.shoulder.x, arm.shoulder.y);
+    ctx.lineTo(arm.elbow.x, arm.elbow.y);
+    ctx.lineTo(cuffEdgeX, cuffEdgeY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(10, 15, 26, 0.38)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(arm.elbow.x, arm.elbow.y, baseWidth * 0.48, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    const sleeveCuffX = arm.elbow.x + (arm.glove.x - arm.elbow.x) * 0.56;
+    const sleeveCuffY = arm.elbow.y + (arm.glove.y - arm.elbow.y) * 0.56;
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = baseWidth * 1.28 + 3;
+    ctx.beginPath();
+    ctx.moveTo(sleeveCuffX, sleeveCuffY);
+    ctx.lineTo(cuffEdgeX, cuffEdgeY);
+    ctx.stroke();
+
+    ctx.strokeStyle = style.armColor;
+    ctx.lineWidth = baseWidth * 1.15;
+    ctx.beginPath();
+    ctx.moveTo(sleeveCuffX, sleeveCuffY);
+    ctx.lineTo(cuffEdgeX, cuffEdgeY);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = outlineWidth;
+    ctx.beginPath();
+    ctx.moveTo(arm.shoulder.x, arm.shoulder.y);
+    ctx.lineTo(arm.elbow.x, arm.elbow.y);
+    ctx.lineTo(arm.glove.x, arm.glove.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = style.armColor;
+    ctx.lineWidth = baseWidth;
+    ctx.beginPath();
+    ctx.moveTo(arm.shoulder.x, arm.shoulder.y);
+    ctx.lineTo(arm.elbow.x, arm.elbow.y);
+    ctx.lineTo(arm.glove.x, arm.glove.y);
+    ctx.stroke();
+  }
+
+  // Munhequeira / bandagem no pulso
+  const wristStartX = arm.elbow.x + (arm.glove.x - arm.elbow.x) * 0.64;
+  const wristStartY = arm.elbow.y + (arm.glove.y - arm.elbow.y) * 0.64;
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = baseWidth + 5.2;
+  ctx.beginPath();
+  ctx.moveTo(wristStartX, wristStartY);
+  ctx.lineTo(arm.glove.x, arm.glove.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = style.wristbandColor;
+  ctx.lineWidth = baseWidth + 0.6;
+  ctx.beginPath();
+  ctx.moveTo(wristStartX, wristStartY);
+  ctx.lineTo(arm.glove.x, arm.glove.y);
+  ctx.stroke();
+
+  // Luva estilizada
+  const gloveRadius =
+    FIGHTER_CONSTANTS.gloveRadius * (0.94 + scale * 0.1) + (isPowerPunch ? 2 : 0);
+
+  if (isPowerPunch && arm.extension > 0.2) {
+    ctx.beginPath();
+    ctx.arc(arm.glove.x, arm.glove.y, gloveRadius + 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.4)';
+    ctx.fill();
+  }
+
+  ctx.beginPath();
+  ctx.arc(
+    arm.glove.x - facing * 3,
+    arm.glove.y - sideSign * (gloveRadius * 0.68),
+    gloveRadius * 0.44,
+    0,
+    Math.PI * 2
+  );
+  ctx.fillStyle = isPowerPunch ? '#ffd166' : style.gloveColor;
+  ctx.fill();
+  ctx.lineWidth = 2.8;
+  ctx.strokeStyle = outlineColor;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(arm.glove.x, arm.glove.y, gloveRadius, 0, Math.PI * 2);
+  ctx.fillStyle = isPowerPunch ? '#ffd166' : style.gloveColor;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = outlineColor;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(
+    arm.glove.x + facing * 1.8,
+    arm.glove.y - 3,
+    gloveRadius * 0.48,
+    -Math.PI * 0.85,
+    -Math.PI * 0.15
+  );
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+// ============================================================================
+// CAMADA 2: Cabeça grande e expressiva (PNG ou fallback procedural vetorial)
+// ============================================================================
+function drawProceduralHead(
+  ctx: CanvasRenderingContext2D,
+  headX: number,
+  headY: number,
+  facing: 1 | -1,
+  profile: FighterProfile,
+  isHit: boolean,
+  isStunned: boolean
+): void {
+  const r = VISUAL_HEAD_RADIUS;
+  const style = profile.visualStyle;
+  const outline = '#0a0f1a';
+
+  ctx.save();
+  ctx.translate(headX, headY);
+
+  // Nariz destacado apontando para o oponente (alinhado à hurtbox)
+  ctx.beginPath();
+  ctx.moveTo(facing * (r - 6), -7.5);
+  ctx.lineTo(facing * (r + 8), 0);
+  ctx.lineTo(facing * (r - 6), 7.5);
+  ctx.closePath();
+  ctx.fillStyle = isHit ? '#ffe066' : '#fb923c';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = outline;
+  ctx.stroke();
+
+  // Base grande da cabeça
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = isHit ? '#fca5a5' : style.skinColor;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = outline;
+  ctx.stroke();
+
+  switch (style.headPlaceholder) {
+    case 'mustache': {
+      // Cabeça grisalha com bigodão volumoso saliente (Bigode)
+      ctx.beginPath();
+      ctx.arc(-facing * 4, 0, r * 0.88, 0, Math.PI * 2);
+      ctx.fillStyle = style.hairColor;
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = outline;
+      ctx.stroke();
+
+      // Risca lateral do penteado
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-facing * 16, -7);
+      ctx.lineTo(facing * 4, -7);
+      ctx.stroke();
+
+      // Bigodão volumoso saliente visto de cima
+      ctx.fillStyle = style.hairColor;
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.4;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(facing * (r - 4), side * 2);
+        ctx.quadraticCurveTo(facing * (r + 10), side * 14, facing * (r - 3), side * 24);
+        ctx.quadraticCurveTo(facing * (r - 10), side * 16, facing * (r - 7), side * 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'headband': {
+      // Cabeça raspada com brilho no topo + faixa branca na testa e expressão fechada (Teté)
+      ctx.beginPath();
+      ctx.arc(-facing * 5, -6, r * 0.28, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fill();
+
+      // Pontas soltas da faixa atrás da cabeça
+      ctx.fillStyle = style.wristbandColor || '#ffffff';
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.2;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(-facing * (r - 1), side * 3);
+        ctx.lineTo(-facing * (r + 13), side * 11);
+        ctx.lineTo(-facing * (r + 9), side * 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Faixa branca envolvendo a testa
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 0.5, -Math.PI * 0.42, Math.PI * 0.42);
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 9.5;
+      ctx.stroke();
+      ctx.strokeStyle = style.wristbandColor || '#ffffff';
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+      break;
+    }
+
+    case 'wild_beard': {
+      // Cabelo bagunçado e barba cheia (Momó)
+      const tufts = 12;
+      ctx.fillStyle = style.hairColor;
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < tufts; i++) {
+        const a = (i / tufts) * Math.PI * 2;
+        const jitter = i % 2 === 0 ? 1.04 : 0.88;
+        const px = -facing * 4 + Math.cos(a) * (r * 0.78 * jitter);
+        const py = Math.sin(a) * (r * 0.84 * jitter);
+        ctx.beginPath();
+        ctx.arc(px, py, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(-facing * 4, 0, r * 0.82, 0, Math.PI * 2);
+      ctx.fillStyle = style.hairColor;
+      ctx.fill();
+
+      // Barba cheia projetada na frente/laterais
+      ctx.beginPath();
+      ctx.arc(facing * (r - 6), 0, 15, -Math.PI * 0.48, Math.PI * 0.48);
+      ctx.fillStyle = style.hairColor;
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = outline;
+      ctx.stroke();
+      break;
+    }
+
+    case 'classic':
+    default: {
+      // Cabeça estilizada padrão com destaque limpo no topo
+      ctx.beginPath();
+      ctx.arc(-facing * 4, 0, r * 0.62, 0, Math.PI * 2);
+      ctx.fillStyle = style.hairColor;
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = outline;
+      ctx.stroke();
+      break;
+    }
+  }
+
+  // Expressão facial (olhos + sobrancelhas franzidas apontando para o oponente)
+  if (!isStunned) {
+    for (const side of [-1, 1]) {
+      const ex = facing * (r * 0.52);
+      const ey = side * 9;
+
+      // Olho expressivo
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = outline;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ex + facing * 0.9, ey, 1.7, 0, Math.PI * 2);
+      ctx.fillStyle = outline;
+      ctx.fill();
+
+      // Sobrancelha franzida apontando para o oponente
+      ctx.strokeStyle = style.hairColor || outline;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - facing * 5.5, ey + side * 4.5);
+      ctx.lineTo(ex + facing * 3.5, ey - side * 2.2);
+      ctx.stroke();
+    }
+  } else {
+    // Olhos em X / tontura durante o stun
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      const ex = facing * (r * 0.52);
+      const ey = side * 9;
+      ctx.beginPath();
+      ctx.moveTo(ex - 4.2, ey - 4.2);
+      ctx.lineTo(ex + 4.2, ey + 4.2);
+      ctx.moveTo(ex + 4.2, ey - 4.2);
+      ctx.lineTo(ex - 4.2, ey + 4.2);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawExpressiveHead(
+  ctx: CanvasRenderingContext2D,
+  fighter: Fighter,
+  headPos: { x: number; y: number },
+  nosePos: { x: number; y: number },
+  assets: AssetManager
+): void {
+  const { profile, facing } = fighter;
+  const facingRight = facing === 1;
+  const isStunned = fighter.stunTimer > 0;
+  const isHit = fighter.hitFlashTimer > 0;
+
+  const punchExt = fighter.punch.active ? getPunchExtension(fighter.punch) : 0;
+  const armSign = fighter.punch.arm === 'top' ? -1 : 1;
+  let tiltAngle = facing * armSign * punchExt * 0.18;
+
+  // Resolve sprite com fallback inteligente (headHit -> headNormal com tontura -> vetorial)
+  let activeSprite: HTMLImageElement | null = null;
+  let fallbackDazeOverlay = false;
+  if (isStunned || isHit) {
+    const resolved = assets.getHeadHit(profile.id);
+    activeSprite = resolved.img;
+    fallbackDazeOverlay = resolved.isFallbackFromNormal;
+  } else {
+    activeSprite = assets.getHeadNormal(profile.id);
+  }
+
+  // Leve vibração/oscilação quando atordoado (mais acentuada se estiver reutilizando headNormal)
+  let vibX = 0;
+  let vibY = 0;
+  if (isStunned) {
+    const now = performance.now();
+    const intensity = Math.min(1, fighter.stunTimer / FIGHTER_CONSTANTS.stunDuration);
+    const boost = fallbackDazeOverlay ? 1.35 : 1.0;
+    vibX = Math.sin(now * 0.075) * 3.6 * intensity * boost;
+    vibY = Math.cos(now * 0.092) * 2.6 * intensity * boost;
+    tiltAngle += Math.sin(now * 0.06) * 0.16 * intensity * boost;
+  }
+
+  ctx.save();
+  ctx.translate(headPos.x + vibX, headPos.y + vibY);
+  ctx.rotate(tiltAngle);
+
+  if (activeSprite) {
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (!facingRight) {
+      ctx.scale(-1, 1);
+    }
+    const drawSize = VISUAL_HEAD_RADIUS * 2.45;
+    ctx.drawImage(activeSprite, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+    ctx.restore();
+  } else {
+    drawProceduralHead(ctx, 0, 0, facing, profile, isHit, isStunned);
+  }
+
+  ctx.restore();
+
+  // Flash rápido na cabeça/nariz quando atingido (ou tontura visual ao reutilizar headNormal)
+  if (isHit || (isStunned && fallbackDazeOverlay)) {
+    const flashAlpha = isHit
+      ? Math.min(0.7, (fighter.hitFlashTimer / 0.22) * 0.7)
+      : 0.25;
+    ctx.save();
+    ctx.globalAlpha = flashAlpha;
+
+    ctx.beginPath();
+    ctx.arc(headPos.x + vibX, headPos.y + vibY, VISUAL_HEAD_RADIUS * 0.92, 0, Math.PI * 2);
+    ctx.fillStyle = isHit ? '#ffffff' : '#fde047';
+    ctx.fill();
+
+    if (isHit) {
+      ctx.beginPath();
+      ctx.arc(nosePos.x, nosePos.y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Estrelinhas girando ao redor da cabeça quando atordoado
+  if (isStunned) {
+    const angle = performance.now() * 0.018;
+    for (let i = 0; i < 3; i++) {
+      const a = angle + (i * Math.PI * 2) / 3;
+      const sx = headPos.x + vibX + Math.cos(a) * (VISUAL_HEAD_RADIUS + 8);
+      const sy = headPos.y + vibY + Math.sin(a) * (VISUAL_HEAD_RADIUS + 8);
+      ctx.save();
+      drawStar(ctx, sx, sy, 5.8, 2.5, angle * 1.5);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#0a0f1a';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+function drawSpringArm(
+  ctx: CanvasRenderingContext2D,
+  arm: ArmGeometry,
+  gloveColor: string,
+  accentColor: string,
+  facing: 1 | -1
+): void {
+  const dx = arm.glove.x - arm.shoulder.x;
+  const dy = arm.glove.y - arm.shoulder.y;
+  const len = Math.hypot(dx, dy);
+  const angle = Math.atan2(dy, dx);
+  const coils = 8;
+  const phase = performance.now() * 0.035;
+
+  ctx.save();
+  ctx.translate(arm.shoulder.x, arm.shoulder.y);
+  ctx.rotate(angle);
+
+  // Mola gigante dourada giratória (zig-zag senoidal)
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  const steps = coils * 4;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = len * t;
+    const amp = 10 * Math.sin(t * Math.PI);
+    const y = Math.sin(t * coils * Math.PI * 2 + phase) * amp;
+    ctx.lineTo(x, y);
+  }
+  ctx.lineWidth = 7.5;
+  ctx.strokeStyle = '#0a0f1a';
+  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = accentColor;
+  ctx.stroke();
+
+  // Luva giratória na ponta da mola
+  const r = FIGHTER_CONSTANTS.gloveRadius * 1.35;
+  ctx.beginPath();
+  ctx.arc(len, 0, r + 5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.4)';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(len, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = gloveColor;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = '#0a0f1a';
+  ctx.stroke();
+
+  // Brilho na luva
+  ctx.beginPath();
+  ctx.arc(len + facing * 2, -3, r * 0.45, -Math.PI * 0.8, -Math.PI * 0.2);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawSpecialAuraEffect(
+  ctx: CanvasRenderingContext2D,
+  fighter: Fighter,
+  glovePos: { x: number; y: number }
+): void {
+  if (!fighter.specialActive) return;
+  const spec = fighter.profile.special;
+  const color = spec?.color || '#ffd166';
+  const ext = getPunchExtension(fighter.punch);
+  const f = fighter.facing;
+  const now = performance.now();
+
+  ctx.save();
+
+  switch (spec?.effectType) {
+    case 'roar_heavy': {
+      // Teté: aura vermelha pulsante + ondas de choque concêntricas no chão do ringue
+      for (let i = 0; i < 3; i++) {
+        const wave = ((now * 0.004 + i * 0.33) % 1);
+        const r = VISUAL_HEAD_RADIUS + 10 + wave * 68;
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = (1 - wave) * 0.75;
+        ctx.lineWidth = 5 * (1 - wave * 0.5);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 20, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'fireball': {
+      // Momó: luva em chamas + projétil/rastro flamejante laranja e vermelho em linha reta
+      if (ext > 0.15) {
+        const projX = glovePos.x + f * (ext * 42);
+        const projY = glovePos.y;
+        const tailLen = 58 * ext;
+
+        // Cauda flamejante
+        const grad = ctx.createLinearGradient(
+          projX - f * tailLen,
+          projY,
+          projX + f * 18,
+          projY
+        );
+        grad.addColorStop(0, 'rgba(255, 59, 48, 0)');
+        grad.addColorStop(0.55, 'rgba(255, 149, 0, 0.85)');
+        grad.addColorStop(1, '#ffffff');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(projX - f * (tailLen * 0.35), projY, tailLen * 0.65, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Núcleo da bola de fogo
+        const core = ctx.createRadialGradient(projX, projY, 3, projX, projY, 24);
+        core.addColorStop(0, '#ffffff');
+        core.addColorStop(0.45, '#FF9500');
+        core.addColorStop(0.85, '#FF3B30');
+        core.addColorStop(1, 'rgba(255, 59, 48, 0)');
+        ctx.fillStyle = core;
+        ctx.beginPath();
+        ctx.arc(projX, projY, 24, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'dash_retreat': {
+      // Murim: rastro verde-neon veloz (afterimages + linhas de vento)
+      for (let i = 1; i <= 3; i++) {
+        ctx.globalAlpha = 0.34 - i * 0.08;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(
+          fighter.x - f * i * (fighter.specialRetreatDone ? -18 : 20),
+          fighter.y,
+          VISUAL_HEAD_RADIUS - i * 3,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3.5;
+      for (const dy of [-22, -6, 10, 24]) {
+        ctx.beginPath();
+        ctx.moveTo(fighter.x - f * 14, fighter.y + dy);
+        ctx.lineTo(fighter.x - f * 72, fighter.y + dy);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'holy_beam': {
+      // Nando: feixe de luz celestial descendo sobre o Nando + auréola/cruz na luva + raio curto sagrado
+      const skyBeam = ctx.createLinearGradient(fighter.x, HUD_HEIGHT, fighter.x, fighter.y + 20);
+      skyBeam.addColorStop(0, 'rgba(255, 215, 0, 0.05)');
+      skyBeam.addColorStop(0.6, 'rgba(90, 200, 250, 0.32)');
+      skyBeam.addColorStop(1, 'rgba(255, 255, 255, 0.55)');
+      ctx.fillStyle = skyBeam;
+      ctx.fillRect(fighter.x - 32, HUD_HEIGHT, 64, fighter.y - HUD_HEIGHT + 24);
+
+      // Auréola dourada sobre o Nando
+      ctx.strokeStyle = '#FFD700';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(fighter.x, fighter.y - VISUAL_HEAD_RADIUS - 10, 18, 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (ext > 0.15) {
+        // Cruz de luz brilhante na ponta da luva
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(glovePos.x - 16, glovePos.y);
+        ctx.lineTo(glovePos.x + 16, glovePos.y);
+        ctx.moveTo(glovePos.x, glovePos.y - 16);
+        ctx.lineTo(glovePos.x, glovePos.y + 16);
+        ctx.stroke();
+
+        // Raio curto de energia sagrada
+        const rayLen = 82 * ext;
+        const rayGrad = ctx.createLinearGradient(
+          glovePos.x,
+          glovePos.y,
+          glovePos.x + f * rayLen,
+          glovePos.y
+        );
+        rayGrad.addColorStop(0, '#ffffff');
+        rayGrad.addColorStop(0.45, '#5AC8FA');
+        rayGrad.addColorStop(0.8, '#FFD700');
+        rayGrad.addColorStop(1, 'rgba(90, 200, 250, 0)');
+        ctx.fillStyle = rayGrad;
+        ctx.fillRect(
+          f > 0 ? glovePos.x : glovePos.x - rayLen,
+          glovePos.y - 14,
+          rayLen,
+          28
+        );
+      }
+      break;
+    }
+
+    case 'trickster':
+    default: {
+      // Bigode / clássico: aura dourada malandra pulsante
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 14 + ext * 10, 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      break;
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawFighter(
+  ctx: CanvasRenderingContext2D,
+  fighter: Fighter,
+  assets: AssetManager
+): void {
+  const geom = getFighterGeometry(fighter);
+  const armSprite = assets.getArmSprite(fighter.profile.id);
+  const effectType = fighter.profile.special?.effectType;
+
+  ctx.save();
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(fighter.x, fighter.y + 8, VISUAL_HEAD_RADIUS + 6, VISUAL_HEAD_RADIUS + 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Efeito especial de aura/energia se o golpe especial estiver ativo
+  if (fighter.specialActive) {
+    const activeGlove =
+      fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
+    drawSpecialAuraEffect(ctx, fighter, activeGlove);
+  }
+
+  // Aura pulsante ao redor das luvas quando o Especial está PRONTO (100%)
+  if (fighter.isSpecialReady && !fighter.specialActive) {
+    const readyPulse = 0.35 + (Math.sin(performance.now() * 0.012) * 0.5 + 0.5) * 0.45;
+    const readyColor = fighter.profile.special?.color || '#ffd166';
+    ctx.save();
+    ctx.globalAlpha = readyPulse;
+    ctx.strokeStyle = readyColor;
+    ctx.lineWidth = 3.5;
+    for (const g of [geom.topArm.glove, geom.bottomArm.glove]) {
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, FIGHTER_CONSTANTS.gloveRadius + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Camada 1: Braços articulados customizáveis
+  const isTopPower =
+    fighter.punch.active &&
+    fighter.punch.arm === 'top' &&
+    (fighter.punch.kind === 'short' || fighter.punch.kind === 'special');
+  const isBottomPower =
+    fighter.punch.active &&
+    fighter.punch.arm === 'bottom' &&
+    (fighter.punch.kind === 'short' || fighter.punch.kind === 'special');
+
+  // Teté ("roar_heavy"): dobra o tamanho dos braços e luvas durante o especial!
+  const effectiveStyle: VisualStyle =
+    fighter.specialActive && effectType === 'roar_heavy'
+      ? {
+          ...fighter.profile.visualStyle,
+          armScale: Math.min(1.6, fighter.profile.visualStyle.armScale * 1.45),
+          gloveColor: '#FF3B30',
+        }
+      : fighter.profile.visualStyle;
+
+  // Bigode ("trickster"): finta com o braço oposto + mola gigante giratória no braço atacante
+  const isTricksterTop =
+    fighter.specialActive && effectType === 'trickster' && fighter.punch.arm === 'top';
+  const isTricksterBottom =
+    fighter.specialActive && effectType === 'trickster' && fighter.punch.arm === 'bottom';
+
+  if (isTricksterTop) {
+    // Finta rápida com o braço inferior
+    const feintArm: ArmGeometry = {
+      ...geom.bottomArm,
+      glove: {
+        x: geom.bottomArm.glove.x + fighter.facing * 14,
+        y: geom.bottomArm.glove.y + 12,
+      },
+    };
+    drawStyledArm(ctx, feintArm, effectiveStyle, armSprite, fighter.facing, 1, false);
+    drawSpringArm(
+      ctx,
+      geom.topArm,
+      effectiveStyle.gloveColor,
+      fighter.profile.special.color,
+      fighter.facing
+    );
+  } else if (isTricksterBottom) {
+    const feintArm: ArmGeometry = {
+      ...geom.topArm,
+      glove: {
+        x: geom.topArm.glove.x + fighter.facing * 14,
+        y: geom.topArm.glove.y - 12,
+      },
+    };
+    drawStyledArm(ctx, feintArm, effectiveStyle, armSprite, fighter.facing, -1, false);
+    drawSpringArm(
+      ctx,
+      geom.bottomArm,
+      effectiveStyle.gloveColor,
+      fighter.profile.special.color,
+      fighter.facing
+    );
+  } else {
+    drawStyledArm(ctx, geom.topArm, effectiveStyle, armSprite, fighter.facing, -1, isTopPower);
+    drawStyledArm(
+      ctx,
+      geom.bottomArm,
+      effectiveStyle,
+      armSprite,
+      fighter.facing,
+      1,
+      isBottomPower
+    );
+  }
+
+  // Camada 2: Cabeça grande e expressiva (headNormal / headHit ou fallback vetorial)
+  drawExpressiveHead(ctx, fighter, geom.head, geom.nose, assets);
+
+  ctx.restore();
+}
+
+function drawStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outerRadius: number,
+  innerRadius: number,
+  rotation: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerRadius : innerRadius;
+    const angle = rotation + (i * Math.PI) / 5;
+    const px = x + Math.cos(angle) * r;
+    const py = y + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawEffects(ctx: CanvasRenderingContext2D, state: GameState): void {
+  for (const sp of state.impactSparks) {
+    const t = Math.min(1, sp.elapsed / sp.duration);
+    const alpha = 1 - t;
+    const r = sp.radius * (0.4 + t * 0.85);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = sp.color;
+    ctx.lineWidth = 3 * (1 - t * 0.5);
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(sp.x + Math.cos(a) * (r * 0.45), sp.y + Math.sin(a) * (r * 0.45));
+      ctx.lineTo(sp.x + Math.cos(a) * (r * 1.15), sp.y + Math.sin(a) * (r * 1.15));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  for (const p of state.particles) {
+    const t = Math.min(1, p.elapsed / p.duration);
+    const alpha = 1 - t * t;
+    const scale = 1 - t * 0.35;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
+    ctx.lineWidth = 1.2;
+
+    if (p.shape === 'star') {
+      const outer = p.size * scale;
+      drawStar(ctx, p.x, p.y, outer, outer * 0.46, p.rotation);
+      ctx.fill();
+      ctx.stroke();
+    } else if (p.shape === 'bill') {
+      // Nota de dinheiro giratória (Bigode - Soco da Vigarice)
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const bw = p.size * 2.1 * scale;
+      const bh = p.size * 1.15 * scale;
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 1.3;
+      ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+      ctx.fillStyle = '#fef08a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${Math.max(7, Math.round(bh * 0.8))}px monospace`;
+      ctx.fillText('$', 0, 0.5);
+    } else if (p.shape === 'dust') {
+      // Nuvenzinha de poeira (fuga do Murim / fumaça do Momó)
+      ctx.globalAlpha = alpha * 0.65;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(2, p.size * (0.7 + t * 0.6)), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(1, p.size * scale), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const fx of state.floatingEffects) {
+    const t = Math.min(1, fx.elapsed / fx.duration);
+    const alpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
+    const pop = t < 0.14 ? 0.8 + (t / 0.14) * 0.32 : 1.12 - Math.min(0.12, (t - 0.14) * 0.3);
+    const size = Math.round(20 * fx.scale * pop);
+
+    ctx.globalAlpha = alpha;
+    ctx.font = `900 ${size}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+    ctx.strokeText(fx.text, fx.x, fx.y);
+    ctx.fillStyle = fx.color;
+    ctx.fillText(fx.text, fx.x, fx.y);
+  }
+  ctx.restore();
+}
+
+function drawOverlay(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  options: RenderOptions
+): void {
+  if (state.status === 'playing') {
+    return;
+  }
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 12, 18, 0.72)';
+  ctx.fillRect(0, HUD_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT - HUD_HEIGHT);
+
+  const cx = WORLD_WIDTH / 2;
+  const cy = HUD_HEIGHT + (WORLD_HEIGHT - HUD_HEIGHT) / 2;
+
+  const boxW = 480;
+  const boxH = 225;
+  ctx.fillStyle = '#121a24';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (state.status === 'paused') {
+    ctx.font = '800 36px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText('PAUSADO', cx, cy - 34);
+
+    ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(
+      options.tournamentMatch
+        ? 'P continuar · Esc voltar às chaves'
+        : 'P continuar · R reiniciar · Esc selecionar lutadores',
+      cx,
+      cy + 28
+    );
+    ctx.restore();
+    return;
+  }
+
+  const [p1, p2] = state.fighters;
+  const winnerName = state.winnerId === 1 ? p1.name.toUpperCase() : p2.name.toUpperCase();
+  const title =
+    state.winReason === 'ko'
+      ? `NOCAUTE! ${winnerName} VENCEU`
+      : state.winReason === 'draw'
+        ? options.tournamentMatch
+          ? `EMPATE · ${p1.name.toUpperCase()} AVANÇA`
+          : 'EMPATE!'
+        : `${winnerName} VENCEU POR PONTOS`;
+
+  const titleColor =
+    state.winnerId === 1 ? '#38bdf8' : state.winnerId === 2 ? '#ff8a6b' : '#ffd166';
+
+  ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = titleColor;
+  ctx.fillText(title, cx, cy - 52);
+
+  ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(`${p1.name}  ${p1.score}  ×  ${p2.score}  ${p2.name}`, cx, cy - 2);
+
+  ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#cbd5e1';
+  const promptText =
+    state.matchEndDelay > 0
+      ? 'Aguarde...'
+      : options.tournamentMatch
+        ? 'Espaço / Enter: registrar resultado e avançar nas chaves'
+        : 'R / Espaço / Enter: revanche imediata';
+  ctx.fillText(promptText, cx, cy + 48);
+
+  ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    options.tournamentMatch ? 'Esc: voltar às chaves' : 'Esc: voltar à seleção de lutadores',
+    cx,
+    cy + 76
+  );
+
+  ctx.restore();
+}
+
+export function renderGame(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.save();
+  if (state.shakeTimer > 0 && state.status !== 'paused') {
+    const mag = state.shakeIntensity * (state.shakeTimer / 0.2);
+    const sx = (Math.random() * 2 - 1) * mag;
+    const sy = (Math.random() * 2 - 1) * mag;
+    ctx.translate(sx, sy);
+  }
+
+  drawRing(ctx);
+  drawFighter(ctx, state.fighters[0], assets);
+  drawFighter(ctx, state.fighters[1], assets);
+  drawEffects(ctx, state);
+  ctx.restore();
+
+  drawHud(ctx, state, assets, options);
+
+  // Banner Callout Dramático atravessando o centro da tela no disparo do Especial (com hit-stop)
+  if (state.specialBannerText && state.specialBannerTimer > 0) {
+    const isFreeze = state.specialFreezeTimer > 0;
+    const alpha = isFreeze ? 1 : Math.min(1, state.specialBannerTimer * 2.2);
+    const attacker =
+      state.specialBannerAttackerId === 1
+        ? state.fighters[0]
+        : state.specialBannerAttackerId === 2
+          ? state.fighters[1]
+          : null;
+
+    ctx.save();
+    if (isFreeze) {
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.42)';
+      ctx.fillRect(0, HUD_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT - HUD_HEIGHT);
+    }
+
+    ctx.globalAlpha = alpha;
+    const stripH = isFreeze ? 92 : 56;
+    const stripY = isFreeze ? HUD_HEIGHT + (WORLD_HEIGHT - HUD_HEIGHT) / 2 - stripH / 2 : HUD_HEIGHT + 12;
+
+    // Faixa horizontal atravessando a tela
+    ctx.fillStyle = 'rgba(10, 15, 26, 0.94)';
+    ctx.fillRect(0, stripY, WORLD_WIDTH, stripH);
+
+    // Bordas luminosas na cor do especial
+    ctx.fillStyle = state.specialBannerColor;
+    ctx.fillRect(0, stripY, WORLD_WIDTH, 4);
+    ctx.fillRect(0, stripY + stripH - 4, WORLD_WIDTH, 4);
+
+    // Listras de velocidade sutis
+    ctx.strokeStyle = state.specialBannerColor;
+    ctx.globalAlpha = alpha * 0.22;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      const ly = stripY + 14 + i * ((stripH - 28) / 5);
+      ctx.beginPath();
+      ctx.moveTo(0, ly);
+      ctx.lineTo(WORLD_WIDTH, ly);
+      ctx.stroke();
+    }
+
+    ctx.globalAlpha = alpha;
+    // Retrato headHud do atacante dentro do callout
+    if (attacker) {
+      const portraitX = attacker.id === 1 ? 112 : WORLD_WIDTH - 112;
+      const portraitR = isFreeze ? 36 : 22;
+      drawCircularPortrait(
+        ctx,
+        portraitX,
+        stripY + stripH / 2,
+        portraitR,
+        assets.getHeadHud(attacker.profile.id),
+        attacker.profile,
+        attacker.facing,
+        state.specialBannerColor
+      );
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${isFreeze ? 32 : 20}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#05080f';
+    const text = `${state.specialBannerText}!`;
+    ctx.strokeText(text, WORLD_WIDTH / 2, stripY + stripH / 2);
+    ctx.fillStyle = state.specialBannerColor;
+    ctx.fillText(text, WORLD_WIDTH / 2, stripY + stripH / 2);
+    ctx.restore();
+  }
+
+  // Banner "GRANDE FINAL" animado no início do round decisivo
+  if (options.isGrandFinal && options.grandFinalBannerTimer && options.grandFinalBannerTimer > 0) {
+    const t = options.grandFinalBannerTimer;
+    const alpha = t > 2.2 ? (2.6 - t) / 0.4 : t < 0.5 ? t / 0.5 : 1;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    const bw = 380;
+    const bh = 52;
+    const bx = WORLD_WIDTH / 2 - bw / 2;
+    const by = HUD_HEIGHT + 24;
+
+    ctx.fillStyle = 'rgba(11, 16, 23, 0.9)';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    drawTrophyIcon(ctx, bx + 36, by + bh / 2, 1.15);
+    drawTrophyIcon(ctx, bx + bw - 36, by + bh / 2, 1.15);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('GRANDE FINAL', WORLD_WIDTH / 2, by + bh / 2);
+    ctx.restore();
+  }
+
+  // Banner discreto para espectadores em Campeonato LAN
+  if (options.spectatorBanner) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(11, 16, 23, 0.84)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(WORLD_WIDTH / 2 - 180, WORLD_HEIGHT - 30, 360, 24, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillText(options.spectatorBanner, WORLD_WIDTH / 2, WORLD_HEIGHT - 18);
+    ctx.restore();
+  }
+
+  drawOverlay(ctx, state, options);
+  ctx.restore();
+}
+
+// ============================================================================
+// TELA DE SELEÇÃO DE LUTADORES
+// ============================================================================
+function createPreviewFighter(
+  id: 1 | 2,
+  profile: FighterProfile,
+  animTime: number
+): Fighter {
+  const cycle = (animTime + (id === 2 ? 1.1 : 0)) % 2.8;
+  const demoPunch = cycle < 0.27;
+  const bobX = Math.cos(animTime * 3.1 + id * 1.4) * 3.5;
+  const bobY = Math.sin(animTime * 4.4 + id) * 3.2;
+  return {
+    id,
+    name: profile.name,
+    profile,
+    x: bobX,
+    y: bobY,
+    facing: id === 1 ? 1 : -1,
+    score: 0,
+    stunTimer: 0,
+    hitFlashTimer: 0,
+    knockbackVx: 0,
+    knockbackVy: 0,
+    punchCooldownTimer: 0,
+    nextArm: 'top',
+    punch: {
+      active: demoPunch,
+      arm: Math.floor(animTime / 2.8) % 2 === 0 ? 'top' : 'bottom',
+      kind: 'long',
+      elapsed: demoPunch ? cycle : 0,
+      duration: 0.27,
+      hitResolved: false,
+      wasBlocked: false,
+    },
+    cornered: false,
+    specialMeter: 0,
+    isSpecialReady: false,
+    specialActive: false,
+    specialRetreatDone: false,
+  };
+}
+
+function drawPreviewPanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  playerId: 1 | 2,
+  profile: FighterProfile,
+  ready: boolean,
+  animTime: number,
+  assets: AssetManager,
+  mode: GameMode,
+  difficulty: CpuDifficulty,
+  isActiveSelector: boolean
+): void {
+  const accent = playerId === 1 ? '#38bdf8' : '#ff6b4a';
+
+  ctx.save();
+  ctx.fillStyle = '#121a25';
+  ctx.strokeStyle = ready ? '#4ade80' : isActiveSelector ? accent : '#2b394d';
+  ctx.lineWidth = ready || isActiveSelector ? 3.5 : 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = accent;
+  const headerLabel =
+    playerId === 1
+      ? mode === 'lan_host' || mode === 'lan_client'
+        ? 'P1 · HOST'
+        : 'PLAYER 1'
+      : mode === '1p_cpu'
+        ? `CPU · ${difficulty === 'profissional' ? 'PRO' : 'AMADOR'}`
+        : mode === 'lan_host' || mode === 'lan_client'
+          ? 'P2 · CLIENTE'
+          : 'PLAYER 2';
+  ctx.fillText(headerLabel, x + 18, y + 24);
+
+  ctx.textAlign = 'right';
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = ready ? '#4ade80' : isActiveSelector ? '#ffd166' : '#64748b';
+  const statusLabel = ready
+    ? '✓ PRONTO!'
+    : isActiveSelector
+      ? 'SELECIONANDO...'
+      : mode === '1p_cpu'
+        ? 'AGUARDANDO P1'
+        : 'ESCOLHENDO...';
+  ctx.fillText(statusLabel, x + w - 18, y + 24);
+
+  // 1. Retrato grande headSelect (fallback inteligente: headSelect -> headNormal -> vetorial)
+  const selectPortrait = assets.getHeadSelect(profile.id);
+  const portraitCenterX = x + w / 2;
+  const portraitCenterY = y + 84;
+
+  const aura = ctx.createRadialGradient(
+    portraitCenterX,
+    portraitCenterY,
+    18,
+    portraitCenterX,
+    portraitCenterY,
+    56
+  );
+  aura.addColorStop(0, 'rgba(255, 209, 102, 0.22)');
+  aura.addColorStop(1, 'rgba(18, 26, 37, 0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(portraitCenterX, portraitCenterY, 56, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawCircularPortrait(
+    ctx,
+    portraitCenterX,
+    portraitCenterY,
+    44,
+    selectPortrait,
+    profile,
+    playerId === 1 ? 1 : -1,
+    profile.visualStyle.gloveColor
+  );
+
+  // 2. Nome do personagem, tag de estilo e nome do Golpe Especial
+  ctx.textAlign = 'center';
+  ctx.font = '900 21px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(profile.name.toUpperCase(), x + w / 2, y + 144);
+
+  const tagline = getFighterTagline(profile).toUpperCase();
+  ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  const tagWidth = Math.min(w - 40, Math.max(108, ctx.measureText(tagline).width + 22));
+  const tagX = x + (w - tagWidth) / 2;
+  const tagY = y + 157;
+  ctx.fillStyle = '#1b293b';
+  ctx.strokeStyle = profile.visualStyle.gloveColor;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(tagX, tagY, tagWidth, 20, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(tagline, x + w / 2, tagY + 10);
+
+  // Destaque do Golpe Especial do personagem
+  const specialName = profile.special?.name || 'Super Soco Arcade';
+  const specialColor = profile.special?.color || '#ffd166';
+  ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = specialColor;
+  ctx.fillText(`⚡ Especial: ${specialName}`, x + w / 2, y + 190);
+
+  // 3. Miniatura animada abaixo do retrato mostrando headNormal + braços customizados
+  const arenaX = x + 20;
+  const arenaY = y + 204;
+  const arenaW = w - 40;
+  const arenaH = 104;
+  const grad = ctx.createRadialGradient(
+    arenaX + arenaW / 2,
+    arenaY + arenaH / 2,
+    10,
+    arenaX + arenaW / 2,
+    arenaY + arenaH / 2,
+    arenaW * 0.6
+  );
+  grad.addColorStop(0, '#369b63');
+  grad.addColorStop(1, '#216740');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(arenaX, arenaY, arenaW, arenaH, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const previewFighter = createPreviewFighter(playerId, profile, animTime);
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(arenaX + 1, arenaY + 1, arenaW - 2, arenaH - 2, 7);
+  ctx.clip();
+  ctx.translate(arenaX + arenaW / 2 - (playerId === 1 ? 18 : -18), arenaY + arenaH / 2);
+  ctx.scale(0.84, 0.84);
+  drawFighter(ctx, previewFighter, assets);
+  ctx.restore();
+
+  const swatches = [
+    profile.visualStyle.armColor,
+    profile.visualStyle.wristbandColor,
+    profile.visualStyle.gloveColor,
+  ];
+  for (let i = 0; i < swatches.length; i++) {
+    ctx.beginPath();
+    ctx.arc(arenaX + 14 + i * 16, arenaY + arenaH - 12, 5, 0, Math.PI * 2);
+    ctx.fillStyle = swatches[i];
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = '#0a0f1a';
+    ctx.stroke();
+  }
+
+  ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = ready ? '#86efac' : '#cbd5e1';
+  let hint: string;
+  if (mode === '1p_cpu') {
+    if (playerId === 1) {
+      hint = ready ? 'Esc para voltar · Aguardando CPU' : '◀ A/D ou ←/→ ▶ · Espaço/Enter pronto';
+    } else {
+      hint = isActiveSelector
+        ? '◀ A/D ▶ rival · W/S dif. · Espaço lutar'
+        : 'Escolha P1 primeiro';
+    }
+  } else if (mode === 'lan_host' || mode === 'lan_client') {
+    const isMyPanel =
+      (mode === 'lan_host' && playerId === 1) || (mode === 'lan_client' && playerId === 2);
+    if (isMyPanel) {
+      hint = ready
+        ? 'Aguardando oponente · Espaço para alterar'
+        : '◀ A/D ou ←/→ ▶ escolher · Espaço/Enter pronto';
+    } else {
+      hint = ready ? 'Oponente pronto!' : 'Oponente escolhendo na rede...';
+    }
+  } else {
+    hint =
+      playerId === 1
+        ? ready
+          ? 'Espaço / F para alterar'
+          : '◀ A / D ▶ escolher · Espaço / F pronto'
+        : ready
+          ? 'Enter / L para alterar'
+          : '◀ ← / → ▶ escolher · Enter / L pronto';
+  }
+  ctx.fillText(hint, x + w / 2, y + h - 16);
+
+  ctx.restore();
+}
+
+export function renderSelectScreen(
+  ctx: CanvasRenderingContext2D,
+  roster: readonly FighterProfile[],
+  selectState: SelectScreenState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0d1420');
+  bg.addColorStop(1, '#121c29');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('CRAB BOXING', WORLD_WIDTH / 2, 26);
+
+  const modeLabel =
+    selectState.mode === '1p_cpu'
+      ? `1P VS CPU (${selectState.difficulty.toUpperCase()})`
+      : selectState.mode === 'lan_host'
+        ? 'MULTIPLAYER LAN · HOST (P1)'
+        : selectState.mode === 'lan_client'
+          ? 'MULTIPLAYER LAN · CLIENTE (P2)'
+          : '2P LOCAL';
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `${modeLabel}  ·  ESC: SAIR  ·  SOM: ${options.muted ? 'OFF' : 'ON'} (M)`,
+    WORLD_WIDTH / 2,
+    50
+  );
+
+  if (roster.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const p1Profile = roster[selectState.p1Index % roster.length];
+  const p2Profile = roster[selectState.p2Index % roster.length];
+
+  const p1Active = selectState.mode === 'lan_client' ? false : !selectState.p1Ready;
+  const p2Active =
+    selectState.mode === '1p_cpu'
+      ? selectState.p1Ready && !selectState.p2Ready
+      : selectState.mode === 'lan_host'
+        ? false
+        : !selectState.p2Ready;
+
+  const panelY = 66;
+  const panelW = 340;
+  const panelH = 342;
+  drawPreviewPanel(
+    ctx,
+    40,
+    panelY,
+    panelW,
+    panelH,
+    1,
+    p1Profile,
+    selectState.p1Ready,
+    selectState.animTime,
+    assets,
+    selectState.mode,
+    selectState.difficulty,
+    p1Active
+  );
+
+  ctx.font = '900 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('VS', WORLD_WIDTH / 2, panelY + 135);
+
+  drawPreviewPanel(
+    ctx,
+    WORLD_WIDTH - 40 - panelW,
+    panelY,
+    panelW,
+    panelH,
+    2,
+    p2Profile,
+    selectState.p2Ready,
+    selectState.animTime,
+    assets,
+    selectState.mode,
+    selectState.difficulty,
+    p2Active
+  );
+
+  // Faixa de seleção do elenco (roster)
+  const rosterY = 424;
+  const gap = 10;
+  const totalMargin = 80;
+  const count = roster.length;
+  const cardW = Math.min(126, Math.floor((WORLD_WIDTH - totalMargin - gap * (count - 1)) / count));
+  const cardH = 112;
+  const totalWidth = cardW * count + gap * (count - 1);
+  const startX = (WORLD_WIDTH - totalWidth) / 2;
+
+  for (let i = 0; i < count; i++) {
+    const profile = roster[i];
+    const cx = startX + i * (cardW + gap);
+    const isP1 = i === selectState.p1Index;
+    const isP2 = i === selectState.p2Index;
+
+    ctx.save();
+    ctx.fillStyle = isP1 || isP2 ? '#1b2838' : '#101722';
+    ctx.beginPath();
+    ctx.roundRect(cx, rosterY, cardW, cardH, 8);
+    ctx.fill();
+
+    if (isP1 && isP2) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else if (isP1) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    } else if (isP2) {
+      ctx.strokeStyle = '#ff6b4a';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = '#253345';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Ícone headHud com fallback inteligente (headHud -> headNormal -> vetorial)
+    const iconImg = assets.getHeadHud(profile.id);
+    drawCircularPortrait(
+      ctx,
+      cx + cardW / 2,
+      rosterY + 42,
+      26,
+      iconImg,
+      profile,
+      1,
+      profile.visualStyle.gloveColor
+    );
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    const shortName = profile.name.length > 13 ? `${profile.name.slice(0, 12)}…` : profile.name;
+    ctx.fillText(shortName, cx + cardW / 2, rosterY + 84);
+
+    if (isP1 || isP2) {
+      const p2Short = selectState.mode === '1p_cpu' ? 'CPU' : 'P2';
+      ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      if (isP1 && isP2) {
+        ctx.fillStyle = '#ffd166';
+        ctx.fillText(`P1 · ${p2Short}`, cx + cardW / 2, rosterY + 100);
+      } else if (isP1) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText('P1', cx + cardW / 2, rosterY + 100);
+      } else {
+        ctx.fillStyle = '#ff6b4a';
+        ctx.fillText(p2Short, cx + cardW / 2, rosterY + 100);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MENU INICIAL
+// ============================================================================
+interface MenuOptionDef {
+  id: MenuItemId;
+  label: string;
+  subtitle: string;
+}
+
+const MENU_OPTIONS: readonly MenuOptionDef[] = [
+  {
+    id: '1p_cpu',
+    label: '1P vs CPU',
+    subtitle: 'Enfrente a IA clássica de ringue',
+  },
+  {
+    id: '2p_local',
+    label: '2P Local',
+    subtitle: 'Dois jogadores no mesmo teclado ou controle',
+  },
+  {
+    id: 'lan',
+    label: 'Multiplayer LAN',
+    subtitle: 'Crie ou entre em uma sala na rede local',
+  },
+  {
+    id: 'tournament',
+    label: 'Modo Campeonato',
+    subtitle: 'Torneio eliminatório para 4 a 8 jogadores',
+  },
+];
+
+const TOURNAMENT_SUBMODE_LABELS: Record<TournamentMode, string> = {
+  local: 'CAMPEONATO LOCAL',
+  lan_host: 'CAMPEONATO LAN (HOST)',
+  lan_client: 'ENTRAR EM CAMPEONATO LAN',
+};
+
+export function renderMainMenu(
+  ctx: CanvasRenderingContext2D,
+  menuState: MainMenuState,
+  roster: readonly FighterProfile[],
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0a111a');
+  bg.addColorStop(1, '#121d2b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(54, 155, 99, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(36, 36, WORLD_WIDTH - 72, WORLD_HEIGHT - 72);
+  ctx.beginPath();
+  ctx.arc(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 120, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+
+  if (roster.length >= 2) {
+    const leftFighter = createPreviewFighter(1, roster[0], menuState.animTime);
+    const rightFighter = createPreviewFighter(2, roster[1], menuState.animTime);
+
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.translate(115, 290);
+    ctx.scale(1.08, 1.08);
+    drawFighter(ctx, leftFighter, assets);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.translate(WORLD_WIDTH - 115, 290);
+    ctx.scale(1.08, 1.08);
+    drawFighter(ctx, rightFighter, assets);
+    ctx.restore();
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.font = '900 46px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#090e14';
+  ctx.fillText('CRAB BOXING', WORLD_WIDTH / 2 + 3, 76);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('CRAB BOXING', WORLD_WIDTH / 2, 73);
+
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('TOP-DOWN ARCADE BOXING  ·  INSPIRED BY ATARI 1980', WORLD_WIDTH / 2, 108);
+
+  const btnW = 376;
+  const btnX = (WORLD_WIDTH - btnW) / 2;
+  let currentY = 132;
+
+  for (let i = 0; i < MENU_OPTIONS.length; i++) {
+    const item = MENU_OPTIONS[i];
+    const selected = i === menuState.selectedIndex;
+    const isCpuItem = item.id === '1p_cpu';
+    const isTournamentItem = item.id === 'tournament';
+    const btnH = isCpuItem || isTournamentItem ? 90 : 62;
+
+    ctx.save();
+    ctx.fillStyle = selected ? '#1a293c' : '#111924';
+    ctx.strokeStyle = selected ? '#ffd166' : '#253345';
+    ctx.lineWidth = selected ? 3 : 1.8;
+    ctx.beginPath();
+    ctx.roundRect(btnX, currentY, btnW, btnH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    if (selected) {
+      const pulse = Math.sin(menuState.animTime * 8) * 3;
+      ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#ffd166';
+      ctx.textAlign = 'left';
+      ctx.fillText('▶', btnX + 14 + pulse, currentY + 23);
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = '800 19px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = selected ? '#ffffff' : '#d6e1ee';
+    ctx.fillText(item.label, WORLD_WIDTH / 2, currentY + 22);
+
+    ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#8fa1b8';
+    ctx.fillText(item.subtitle, WORLD_WIDTH / 2, currentY + 43);
+
+    if (isCpuItem) {
+      const diffY = currentY + 69;
+      const isPro = menuState.difficulty === 'profissional';
+
+      ctx.fillStyle = '#0d1520';
+      ctx.beginPath();
+      ctx.roundRect(btnX + 30, diffY - 12, btnW - 60, 24, 6);
+      ctx.fill();
+
+      ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = selected ? '#ffd166' : '#64748b';
+      ctx.fillText(
+        `◀  DIFICULDADE: ${isPro ? 'PROFISSIONAL' : 'AMADOR'}  ▶`,
+        WORLD_WIDTH / 2,
+        diffY
+      );
+    }
+
+    if (isTournamentItem) {
+      const subY = currentY + 69;
+      ctx.fillStyle = '#0d1520';
+      ctx.beginPath();
+      ctx.roundRect(btnX + 22, subY - 12, btnW - 44, 24, 6);
+      ctx.fill();
+
+      ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = selected ? '#4ade80' : '#64748b';
+      ctx.fillText(
+        `◀  ${TOURNAMENT_SUBMODE_LABELS[menuState.tournamentSubmode]}  ▶`,
+        WORLD_WIDTH / 2,
+        subY
+      );
+    }
+
+    ctx.restore();
+    currentY += btnH + 11;
+  }
+
+  if (menuState.noticeText && menuState.noticeTimer > 0) {
+    const alpha = Math.min(1, menuState.noticeTimer * 2);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#1f2937';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(WORLD_WIDTH / 2 - 220, 488, 440, 32, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(menuState.noticeText, WORLD_WIDTH / 2, 504);
+    ctx.restore();
+  }
+
+  ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#7e90a8';
+  ctx.fillText(
+    `↑↓ / W S navegar  ·  ←→ / A D opção  ·  Espaço / Enter / Gamepad confirmar  ·  Som: ${options.muted ? 'OFF' : 'ON'} (M)`,
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 18
+  );
+
+  ctx.restore();
+}
+
+// ============================================================================
+// LOBBY MULTIPLAYER LAN
+// ============================================================================
+export function renderLanLobby(
+  ctx: CanvasRenderingContext2D,
+  lobby: LanLobbyState,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0a111a');
+  bg.addColorStop(1, '#121d2b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.font = '900 32px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('MULTIPLAYER LAN', WORLD_WIDTH / 2, 54);
+
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `REDE LOCAL AUTORITATIVA (60Hz)  ·  ESC: VOLTAR  ·  SOM: ${options.muted ? 'OFF' : 'ON'} (M)`,
+    WORLD_WIDTH / 2,
+    84
+  );
+
+  if (lobby.phase === 'choose') {
+    const items = [
+      {
+        title: 'Criar Sala LAN (Host)',
+        desc: 'Você hospeda a partida (P1) e compartilha o IP/porta na rede',
+      },
+      {
+        title: 'Entrar na Sala LAN (Cliente)',
+        desc: 'Conecta como P2 na sala aberta neste endereço (ou pressione E para informar IP)',
+      },
+    ];
+
+    const btnW = 540;
+    const btnH = 86;
+    const btnX = (WORLD_WIDTH - btnW) / 2;
+
+    for (let i = 0; i < items.length; i++) {
+      const y = 148 + i * 106;
+      const selected = i === lobby.selectedIndex;
+
+      ctx.save();
+      ctx.fillStyle = selected ? '#1a293c' : '#111924';
+      ctx.strokeStyle = selected ? '#ffd166' : '#253345';
+      ctx.lineWidth = selected ? 3 : 1.8;
+      ctx.beginPath();
+      ctx.roundRect(btnX, y, btnW, btnH, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      if (selected) {
+        const pulse = Math.sin(lobby.animTime * 8) * 3;
+        ctx.textAlign = 'left';
+        ctx.font = '900 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = '#ffd166';
+        ctx.fillText('▶', btnX + 18 + pulse, y + 32);
+      }
+
+      ctx.textAlign = 'center';
+      ctx.font = '800 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = selected ? '#ffffff' : '#d6e1ee';
+      ctx.fillText(items[i].title, WORLD_WIDTH / 2, y + 32);
+
+      ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#8fa1b8';
+      ctx.fillText(items[i].desc, WORLD_WIDTH / 2, y + 60);
+      ctx.restore();
+    }
+
+    ctx.fillStyle = '#101824';
+    ctx.strokeStyle = '#243447';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(WORLD_WIDTH / 2 - 270, 382, 540, 56, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('ENDEREÇO LOCAL DESTE SERVIDOR:', WORLD_WIDTH / 2, 400);
+
+    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(lobby.hostUrl, WORLD_WIDTH / 2, 422);
+  } else if (lobby.phase === 'hosting') {
+    const boxW = 600;
+    const boxH = 264;
+    const bx = (WORLD_WIDTH - boxW) / 2;
+    const by = 136;
+
+    ctx.fillStyle = '#121b27';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('SALA LAN CRIADA · VOCÊ É O HOST (P1)', WORLD_WIDTH / 2, by + 36);
+
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(
+      'Peça ao 2º jogador para abrir este endereço no navegador (ou no executável):',
+      WORLD_WIDTH / 2,
+      by + 74
+    );
+
+    ctx.fillStyle = '#0a1018';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(WORLD_WIDTH / 2 - 220, by + 100, 440, 56, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '900 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(lobby.hostUrl, WORLD_WIDTH / 2, by + 128);
+
+    const dots = '.'.repeat((Math.floor(lobby.animTime * 3) % 3) + 1);
+    ctx.font = '700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#4ade80';
+    ctx.fillText(`Aguardando Player 2 conectar${dots}`, WORLD_WIDTH / 2, by + 196);
+
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Pressione Esc para fechar a sala e voltar', WORLD_WIDTH / 2, by + 234);
+  } else {
+    const dots = '.'.repeat((Math.floor(lobby.animTime * 3) % 3) + 1);
+    ctx.font = '800 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`Conectando à sala LAN${dots}`, WORLD_WIDTH / 2, 260);
+  }
+
+  const banner = lobby.errorMessage || lobby.statusMessage;
+  if (banner) {
+    const isErr = Boolean(lobby.errorMessage);
+    ctx.fillStyle = isErr ? '#2b1519' : '#13261d';
+    ctx.strokeStyle = isErr ? '#f87171' : '#4ade80';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(WORLD_WIDTH / 2 - 280, 456, 560, 40, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = isErr ? '#fca5a5' : '#86efac';
+    ctx.fillText(banner, WORLD_WIDTH / 2, 476);
+  }
+
+  ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#7e90a8';
+  ctx.fillText(
+    '↑↓ / W S navegar  ·  Espaço / Enter confirmar  ·  E informar outro IP  ·  Esc voltar',
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 22
+  );
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO CAMPEONATO — LOBBY DE INSCRIÇÃO (4 A 8 PARTICIPANTES)
+// ============================================================================
+export function renderTournamentSetup(
+  ctx: CanvasRenderingContext2D,
+  tournament: TournamentState,
+  roster: readonly FighterProfile[],
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0a111a');
+  bg.addColorStop(1, '#121d2b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Cabeçalho
+  ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('MODO CAMPEONATO — INSCRIÇÃO', WORLD_WIDTH / 2, 26);
+
+  const modeTitle =
+    tournament.mode === 'lan_host'
+      ? `LAN HOST · ${tournament.hostUrl}`
+      : tournament.mode === 'lan_client'
+        ? `LAN CLIENTE · CONECTADO (${tournament.myPeerId ?? '...'})`
+        : 'CAMPEONATO LOCAL';
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = tournament.mode === 'lan_host' ? '#38bdf8' : '#94a3b8';
+  ctx.fillText(`${modeTitle}  ·  SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH / 2, 48);
+
+  // Barra superior de configuração de vagas e BYEs
+  const byeCount = getByeCountForPlayers(tournament.targetCount);
+  const bracketSize = tournament.targetCount <= 4 ? 4 : 8;
+  ctx.fillStyle = '#111a26';
+  ctx.strokeStyle = '#243447';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(36, 64, WORLD_WIDTH - 72, 34, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.font = '800 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#f8fafc';
+  const slotCtrlHint = tournament.mode === 'lan_client' ? '' : '  ([-] / [+])';
+  ctx.fillText(
+    `PARTICIPANTES: ${tournament.targetCount} / 8${slotCtrlHint}`,
+    52,
+    81
+  );
+
+  ctx.textAlign = 'right';
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = byeCount > 0 ? '#ffd166' : '#4ade80';
+  const byeInfo =
+    byeCount > 0
+      ? `CHAVE DE ${bracketSize} · ${byeCount} BYE${byeCount > 1 ? 'S' : ''} AUTOMÁTICO${byeCount > 1 ? 'S' : ''}`
+      : `CHAVE DE ${bracketSize} COMPLETA (0 BYEs)`;
+  ctx.fillText(byeInfo, WORLD_WIDTH - 52, 81);
+
+  // Grade 2 colunas x 4 linhas para até 8 participantes
+  const duplicates = countFighterDuplicates(tournament.participants);
+  const colW = 356;
+  const rowH = 86;
+  const colGap = 16;
+  const rowGap = 10;
+  const startX = (WORLD_WIDTH - (colW * 2 + colGap)) / 2;
+  const startY = 108;
+
+  for (let i = 0; i < tournament.participants.length; i++) {
+    const p = tournament.participants[i];
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const x = startX + col * (colW + colGap);
+    const y = startY + row * (rowH + rowGap);
+
+    const isSelected = i === tournament.selectedSlot;
+    const isMyLanSlot =
+      tournament.mode === 'lan_client' &&
+      Boolean(tournament.myPeerId) &&
+      p.peerId === tournament.myPeerId;
+
+    const fighter =
+      roster.find((f) => f.id === p.fighterId) ?? roster[p.fighterIndex % Math.max(1, roster.length)];
+    const isRepeated = (duplicates.get(p.fighterId) ?? 0) > 1;
+
+    ctx.save();
+    ctx.fillStyle = isSelected ? '#1a283a' : '#111924';
+    ctx.strokeStyle =
+      isSelected && tournament.editingName
+        ? '#4ade80'
+        : isSelected
+          ? '#ffd166'
+          : isMyLanSlot
+            ? '#38bdf8'
+            : '#253345';
+    ctx.lineWidth = isSelected ? 2.8 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y, colW, rowH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Retrato headSelect (ou fallback vetorial)
+    if (fighter) {
+      const portrait = assets.getHeadSelect(fighter.id);
+      drawCircularPortrait(
+        ctx,
+        x + 42,
+        y + rowH / 2,
+        29,
+        portrait,
+        fighter,
+        1,
+        fighter.visualStyle.gloveColor
+      );
+    }
+
+    // Nome do participante (com cursor piscante se estiver editando)
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const cursor =
+      isSelected && tournament.editingName && Math.floor(tournament.animTime * 4) % 2 === 0
+        ? '_'
+        : '';
+    ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = isSelected && tournament.editingName ? '#86efac' : '#f8fafc';
+    const displayName = `${p.name}${cursor}`;
+    ctx.fillText(displayName.slice(0, 18), x + 82, y + 25);
+
+    // Lutador escolhido + alerta discreto se repetido
+    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#cbd5e1';
+    const fighterLabel = fighter ? `◀ ${fighter.name} ▶` : p.fighterId;
+    ctx.fillText(fighterLabel, x + 82, y + 48);
+
+    if (isRepeated) {
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText('⚠ REPETIDO (LUVA ALT.)', x + 82, y + 68);
+    } else if (fighter) {
+      ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#7e90a8';
+      ctx.fillText(getFighterTagline(fighter).toUpperCase(), x + 82, y + 68);
+    }
+
+    // Badge de tipo (HUMANO / CPU / LAN)
+    let badgeText = 'LOCAL';
+    let badgeBg = '#1e3a5f';
+    let badgeFg = '#7dd3fc';
+    if (p.kind === 'cpu') {
+      badgeText = 'CPU';
+      badgeBg = '#3b2454';
+      badgeFg = '#d8b4fe';
+    } else if (p.kind === 'lan') {
+      if (p.peerId) {
+        badgeText = isMyLanSlot ? 'VOCÊ' : 'LAN OK';
+        badgeBg = '#14432a';
+        badgeFg = '#86efac';
+      } else {
+        badgeText = 'LIVRE';
+        badgeBg = '#242f3d';
+        badgeFg = '#94a3b8';
+      }
+    }
+
+    ctx.fillStyle = badgeBg;
+    ctx.beginPath();
+    ctx.roundRect(x + colW - 72, y + 12, 60, 22, 6);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = badgeFg;
+    ctx.fillText(badgeText, x + colW - 42, y + 23);
+
+    // Número da vaga
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(`#${i + 1}`, x + colW - 42, y + 68);
+
+    ctx.restore();
+  }
+
+  // Mensagem de status/erro
+  const banner = tournament.errorMessage || tournament.statusMessage;
+  if (banner) {
+    const isErr = Boolean(tournament.errorMessage);
+    ctx.fillStyle = isErr ? '#2b1519' : '#13261d';
+    ctx.strokeStyle = isErr ? '#f87171' : '#4ade80';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(36, 492, WORLD_WIDTH - 72, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = isErr ? '#fca5a5' : '#86efac';
+    ctx.fillText(banner, WORLD_WIDTH / 2, 506);
+  }
+
+  // Rodapé de comandos
+  ctx.textAlign = 'center';
+  ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  const footer = tournament.editingName
+    ? 'Digite o nome do jogador · Enter salvar · Backspace apagar · Esc cancelar'
+    : tournament.mode === 'lan_client'
+      ? '↑↓ vaga · ←→ lutador · N nome · Espaço/Enter reivindicar vaga · E outro IP · Esc sair'
+      : '↑↓ vaga · ←→ lutador · N nome · C humano/CPU · -/+ vagas · Enter gerar chaves · Esc menu';
+  ctx.fillText(footer, WORLD_WIDTH / 2, WORLD_HEIGHT - 16);
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO CAMPEONATO — ÁRVORE DE CHAVES (BRACKET) & CAMPEÃO
+// ============================================================================
+function drawBracketMatchCard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  match: BracketMatch,
+  isCurrent: boolean,
+  isLastFinished: boolean,
+  animTime: number,
+  roster: readonly FighterProfile[],
+  assets: AssetManager
+): void {
+  ctx.save();
+
+  // Halo pulsante dourado na próxima luta
+  if (isCurrent) {
+    const pulse = 0.2 + (Math.sin(animTime * 6.5) * 0.5 + 0.5) * 0.25;
+    ctx.fillStyle = `rgba(255, 209, 102, ${pulse.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.roundRect(x - 4, y - 4, w + 8, h + 8, 11);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = isCurrent ? '#1b2b3f' : match.isBye ? '#101c1a' : '#111a26';
+  ctx.strokeStyle = isCurrent
+    ? '#ffd166'
+    : isLastFinished
+      ? '#4ade80'
+      : match.status === 'finished'
+        ? '#2e6f4c'
+        : '#2b3b50';
+  ctx.lineWidth = isCurrent ? 2.6 + Math.sin(animTime * 6.5) * 0.7 : isLastFinished ? 2.4 : 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Badge superior para Próxima Luta ou Última Concluída
+  if (isCurrent || isLastFinished) {
+    const badgeW = isCurrent ? 92 : 78;
+    const badgeX = x + w - badgeW - 6;
+    const badgeY = y - 9;
+    ctx.fillStyle = isCurrent ? '#ffd166' : '#4ade80';
+    ctx.beginPath();
+    ctx.roundRect(badgeX, badgeY, badgeW, 15, 5);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#0a0f1a';
+    ctx.fillText(isCurrent ? '▶ PRÓXIMA' : '✓ CONCLUÍDA', badgeX + badgeW / 2, badgeY + 7.5);
+  }
+
+  const drawRow = (
+    rowY: number,
+    participant: BracketMatch['playerA'],
+    score: number,
+    isWinner: boolean,
+    isByeSlot: boolean
+  ): void => {
+    ctx.textBaseline = 'middle';
+    if (isByeSlot) {
+      ctx.textAlign = 'left';
+      ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#4ade80';
+      ctx.fillText('BYE (AVANÇO DIRETO)', x + 12, rowY);
+      return;
+    }
+
+    if (!participant) {
+      ctx.textAlign = 'left';
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.fillText('A definir...', x + 12, rowY);
+      return;
+    }
+
+    const fighter = roster.find((f) => f.id === participant.fighterId) ?? roster[0];
+    if (fighter) {
+      const hudImg = assets.getHeadHud(fighter.id);
+      drawCircularPortrait(
+        ctx,
+        x + 19,
+        rowY,
+        12,
+        hudImg,
+        fighter,
+        1,
+        isWinner ? '#4ade80' : fighter.visualStyle.gloveColor
+      );
+    }
+
+    // Nome do jogador + nome do lutador
+    ctx.textAlign = 'left';
+    ctx.font = `${isWinner ? '800' : '700'} 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    ctx.fillStyle = isWinner ? '#86efac' : '#f1f5f9';
+    const playerLabel =
+      participant.name.length > 12 ? `${participant.name.slice(0, 11)}…` : participant.name;
+    ctx.fillText(playerLabel, x + 36, rowY - 5);
+
+    ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#8fa1b8';
+    const fighterLabel = fighter ? fighter.name : participant.fighterId;
+    ctx.fillText(fighterLabel, x + 36, rowY + 7);
+
+    if (match.status === 'finished' && !match.isBye) {
+      ctx.textAlign = 'right';
+      ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = isWinner ? '#ffd166' : '#94a3b8';
+      ctx.fillText(String(score), x + w - 10, rowY);
+    }
+  };
+
+  drawRow(
+    y + h * 0.27,
+    match.playerA,
+    match.scoreA,
+    Boolean(match.winner && match.playerA && match.winner.id === match.playerA.id),
+    false
+  );
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 8, y + h * 0.5);
+  ctx.lineTo(x + w - 8, y + h * 0.5);
+  ctx.stroke();
+
+  drawRow(
+    y + h * 0.74,
+    match.playerB,
+    match.scoreB,
+    Boolean(match.winner && match.playerB && match.winner.id === match.playerB.id),
+    match.isBye
+  );
+
+  ctx.restore();
+}
+
+export function renderTournamentBracket(
+  ctx: CanvasRenderingContext2D,
+  tournament: TournamentState,
+  roster: readonly FighterProfile[],
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0a111a');
+  bg.addColorStop(1, '#121d2b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(
+    tournament.phase === 'champion' ? 'CAMPEÃO DO TORNEIO!' : 'CHAVES DO CAMPEONATO',
+    WORLD_WIDTH / 2,
+    26
+  );
+
+  const modeTag =
+    tournament.mode === 'lan_host'
+      ? `LAN HOST (${tournament.hostUrl})`
+      : tournament.mode === 'lan_client'
+        ? 'LAN SINCRONIZADO'
+        : 'LOCAL';
+  ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `${tournament.participants.length} PARTICIPANTES · ${modeTag} · SOM: ${options.muted ? 'OFF' : 'ON'} (M)`,
+    WORLD_WIDTH / 2,
+    48
+  );
+
+  const rounds = tournament.rounds;
+  const totalRounds = rounds.length;
+  if (totalRounds > 0) {
+    const areaLeft = 32;
+    const areaRight = WORLD_WIDTH - 32;
+    const areaTop = 86;
+    const areaBottom = 486;
+    const areaH = areaBottom - areaTop;
+
+    const cardW = totalRounds === 3 ? 214 : 272;
+    const cardH = 74;
+    const colSpan = (areaRight - areaLeft - cardW) / Math.max(1, totalRounds - 1);
+
+    const centers: Array<Array<{ x: number; y: number }>> = [];
+
+    for (let r = 0; r < totalRounds; r++) {
+      const colX = totalRounds === 1 ? WORLD_WIDTH / 2 - cardW / 2 : areaLeft + r * colSpan;
+      const roundMatches = rounds[r];
+
+      ctx.textAlign = 'center';
+      ctx.font = '800 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = r === totalRounds - 1 ? '#ffd166' : '#38bdf8';
+      ctx.fillText(roundMatches[0]?.roundLabel.toUpperCase() || '', colX + cardW / 2, 71);
+
+      const roundCenters: Array<{ x: number; y: number }> = [];
+      const slotH = areaH / roundMatches.length;
+
+      for (let m = 0; m < roundMatches.length; m++) {
+        const match = roundMatches[m];
+        const cy = areaTop + slotH * (m + 0.5);
+        const y = cy - cardH / 2;
+        roundCenters.push({ x: colX, y: cy });
+
+        if (r > 0) {
+          const prevA = centers[r - 1][m * 2];
+          const prevB = centers[r - 1][m * 2 + 1];
+          if (prevA && prevB) {
+            const fromX = prevA.x + cardW;
+            const midX = (fromX + colX) * 0.5;
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(fromX, prevA.y);
+            ctx.lineTo(midX, prevA.y);
+            ctx.lineTo(midX, prevB.y);
+            ctx.lineTo(fromX, prevB.y);
+            ctx.moveTo(midX, cy);
+            ctx.lineTo(colX, cy);
+            ctx.stroke();
+          }
+        }
+
+        drawBracketMatchCard(
+          ctx,
+          colX,
+          y,
+          cardW,
+          cardH,
+          match,
+          match.id === tournament.currentMatchId,
+          match.id === tournament.lastFinishedMatchId,
+          tournament.animTime,
+          roster,
+          assets
+        );
+      }
+      centers.push(roundCenters);
+    }
+  }
+
+  if (tournament.phase === 'champion') {
+    const btnW = 360;
+    const btnH = 34;
+    const bx = WORLD_WIDTH / 2 - btnW / 2;
+    const by = WORLD_HEIGHT - 54;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, btnW, btnH, 8);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#0a0f1a';
+    ctx.fillText('🏆 [ESPAÇO / ENTER / ESC] VOLTAR AO PÓDIO', WORLD_WIDTH / 2, by + btnH / 2);
+
+    ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Chaves completas do campeonato encerrado', WORLD_WIDTH / 2, WORLD_HEIGHT - 12);
+  } else {
+    const nextMatch = findMatchById(tournament.rounds, tournament.currentMatchId);
+    if (tournament.mode !== 'lan_client' && nextMatch && nextMatch.playerA && nextMatch.playerB) {
+      const btnW = 420;
+      const btnH = 34;
+      const bx = WORLD_WIDTH / 2 - btnW / 2;
+      const by = WORLD_HEIGHT - 54;
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, btnW, btnH, 8);
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#0a0f1a';
+      ctx.fillText(
+        `▶ [ESPAÇO / ENTER] INICIAR: ${nextMatch.playerA.name} × ${nextMatch.playerB.name}`,
+        WORLD_WIDTH / 2,
+        by + btnH / 2
+      );
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    const footer =
+      tournament.mode === 'lan_client'
+        ? 'Aguardando Host iniciar a próxima luta (você assiste ao vivo se não for sua vez) · Esc sair'
+        : 'R: reembaralhar chaves (antes da 1ª luta) · Esc: voltar à inscrição';
+    ctx.fillText(footer, WORLD_WIDTH / 2, WORLD_HEIGHT - 12);
+  }
+
+  ctx.restore();
+}
+
+// ============================================================================
+// TELA DE PÓDIO E CERIMÔNIA DE ENCERRAMENTO DO CAMPEONATO
+// ============================================================================
+const CONFETTI_COLORS = ['#ffd166', '#38bdf8', '#ff6b4a', '#4ade80', '#c084fc', '#f472b6'];
+
+function drawConfetti(ctx: CanvasRenderingContext2D, animTime: number): void {
+  const count = 64;
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const seed = i * 97.31;
+    const speedY = 48 + (i % 7) * 14;
+    const baseX = ((seed * 13.7) % WORLD_WIDTH);
+    const sway = Math.sin(animTime * (1.8 + (i % 4) * 0.5) + seed) * 26;
+    const x = (baseX + sway + WORLD_WIDTH) % WORLD_WIDTH;
+    const y = ((animTime * speedY + seed * 19) % (WORLD_HEIGHT + 40)) - 20;
+    const rot = animTime * (2.2 + (i % 5) * 0.8) + seed;
+    const w = 7 + (i % 4) * 2;
+    const h = 4 + (i % 3) * 1.5;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+export function renderTournamentPodium(
+  ctx: CanvasRenderingContext2D,
+  tournament: TournamentState,
+  roster: readonly FighterProfile[],
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#09101c');
+  bg.addColorStop(0.55, '#132033');
+  bg.addColorStop(1, '#0b121e');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Confetes coloridos caindo
+  drawConfetti(ctx, tournament.animTime);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Título da Cerimônia
+  ctx.font = '900 32px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#090e14';
+  ctx.fillText('CERIMÔNIA DE ENCERRAMENTO', WORLD_WIDTH / 2 + 2, 38);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('CERIMÔNIA DE ENCERRAMENTO', WORLD_WIDTH / 2, 36);
+
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `CRAB BOXING CHAMPIONSHIP  ·  ${tournament.participants.length} PARTICIPANTES  ·  SOM: ${options.muted ? 'OFF' : 'ON'} (M)`,
+    WORLD_WIDTH / 2,
+    62
+  );
+
+  // 1º LUGAR — CAMPEÃO (Destaque central maior)
+  if (tournament.champion) {
+    const champ = tournament.champion;
+    const fighter = roster.find((f) => f.id === champ.fighterId) ?? roster[0];
+    const cardW = 330;
+    const cardH = 310;
+    const cx = 420;
+    const cy = 248;
+
+    // Aura dourada pulsante
+    const aura = ctx.createRadialGradient(cx, cy - 25, 20, cx, cy - 25, 165);
+    aura.addColorStop(0, 'rgba(255, 209, 102, 0.32)');
+    aura.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 25, 165, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cartão do Campeão
+    ctx.fillStyle = 'rgba(17, 25, 38, 0.94)';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    // Coroa dourada flutuante acima do retrato
+    const crownBob = Math.sin(tournament.animTime * 4.5) * 4;
+    drawCrownIcon(ctx, cx, cy - 118 + crownBob, 1.25);
+
+    // Troféus dourados laterais
+    drawTrophyIcon(ctx, cx - 106, cy - 42, 1.35);
+    drawTrophyIcon(ctx, cx + 106, cy - 42, 1.35);
+
+    // Retrato grande headSelect do Campeão
+    if (fighter) {
+      drawCircularPortrait(
+        ctx,
+        cx,
+        cy - 40,
+        58,
+        assets.getHeadSelect(fighter.id),
+        fighter,
+        1,
+        '#ffd166'
+      );
+    }
+
+    // Faixa 1º Lugar
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.roundRect(cx - 88, cy + 28, 176, 24, 12);
+    ctx.fill();
+    ctx.font = '900 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#0a0f1a';
+    ctx.fillText('1º LUGAR · CAMPEÃO', cx, cy + 40);
+
+    // Nome do jogador campeão
+    ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(champ.name.toUpperCase(), cx, cy + 74);
+
+    // Nome do lutador
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(fighter ? fighter.name.toUpperCase() : '', cx, cy + 98);
+
+    // Campanha resumida (ex: "3 Vitórias - 2 KOs")
+    const { wins, kos } = tournament.championStats;
+    const winLabel = wins === 1 ? '1 Vitória' : `${wins} Vitórias`;
+    const koLabel = kos === 1 ? '1 KO' : `${kos} KOs`;
+    ctx.fillStyle = '#0e1726';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - 120, cy + 114, 240, 28, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#4ade80';
+    ctx.fillText(`${winLabel} - ${koLabel}`, cx, cy + 128);
+  }
+
+  // 2º LUGAR — VICE-CAMPEÃO (Destaque lateral esquerdo)
+  if (tournament.runnerUp) {
+    const vice = tournament.runnerUp;
+    const fighter = roster.find((f) => f.id === vice.fighterId) ?? roster[0];
+    const cardW = 196;
+    const cardH = 240;
+    const vx = 132;
+    const vy = 282;
+
+    ctx.fillStyle = 'rgba(17, 25, 38, 0.92)';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(vx - cardW / 2, vy - cardH / 2, cardW, cardH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Medalha de prata
+    drawSilverMedal(ctx, vx, vy - 96, 1.1);
+
+    if (fighter) {
+      drawCircularPortrait(
+        ctx,
+        vx,
+        vy - 24,
+        42,
+        assets.getHeadSelect(fighter.id),
+        fighter,
+        1,
+        '#cbd5e1'
+      );
+    }
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.roundRect(vx - 72, vy + 30, 144, 20, 10);
+    ctx.fill();
+    ctx.font = '900 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText('2º LUGAR · VICE', vx, vy + 40);
+
+    ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#f8fafc';
+    const viceName = vice.name.length > 13 ? `${vice.name.slice(0, 12)}…` : vice.name;
+    ctx.fillText(viceName.toUpperCase(), vx, vy + 72);
+
+    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(fighter ? fighter.name : '', vx, vy + 96);
+  }
+
+  // Botões de ação no rodapé do Pódio
+  const buttons = [
+    'Ver Chaves Completas',
+    'Novo Campeonato (Mesmos)',
+    'Voltar ao Menu Inicial',
+  ];
+  const btnW = 234;
+  const btnH = 42;
+  const gap = 14;
+  const totalW = btnW * buttons.length + gap * (buttons.length - 1);
+  const startX = (WORLD_WIDTH - totalW) / 2;
+  const btnY = 468;
+
+  for (let i = 0; i < buttons.length; i++) {
+    const bx = startX + i * (btnW + gap);
+    const selected = i === tournament.podiumSelectedButton;
+    const disabledForClient = tournament.mode === 'lan_client' && i === 1;
+
+    ctx.save();
+    ctx.fillStyle = selected ? '#ffd166' : '#131d2b';
+    ctx.strokeStyle = selected ? '#ffffff' : '#334155';
+    ctx.lineWidth = selected ? 2.8 : 1.6;
+    ctx.globalAlpha = disabledForClient ? 0.45 : 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, btnY, btnW, btnH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = selected ? '#0a0f1a' : '#e2e8f0';
+    ctx.fillText(buttons[i], bx + btnW / 2, btnY + btnH / 2);
+    ctx.restore();
+  }
+
+  ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    '◀ A/D ou ←/→ ▶ escolher opção  ·  Espaço / Enter confirmar  ·  Esc menu',
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 18
+  );
+
+  ctx.restore();
+}
+
+// ============================================================================
+// TELA DE ANÚNCIO "VS" ANTES DE CADA LUTA DO CAMPEONATO
+// ============================================================================
+export function renderTournamentVs(
+  ctx: CanvasRenderingContext2D,
+  tournament: TournamentState,
+  match: BracketMatch,
+  matchNumber: number,
+  roster: readonly FighterProfile[],
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  if (!match.playerA || !match.playerB) return;
+
+  const [profileA, profileB] = resolveMatchFighterProfiles(roster, match.playerA, match.playerB);
+  const baseFighterA = roster.find((f) => f.id === match.playerA!.fighterId) ?? roster[0];
+  const baseFighterB = roster.find((f) => f.id === match.playerB!.fighterId) ?? roster[0];
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#09101a');
+  bg.addColorStop(1, '#142030');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Cabeçalho da Luta
+  ctx.font = '800 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(
+    `${match.roundLabel.toUpperCase()}  ·  LUTA ${matchNumber}`,
+    WORLD_WIDTH / 2,
+    34
+  );
+
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(
+    `${match.playerA.name} (${baseFighterA.name})  VS  ${match.playerB.name} (${baseFighterB.name})`,
+    WORLD_WIDTH / 2,
+    66
+  );
+
+  const drawVsCard = (
+    x: number,
+    playerId: 1 | 2,
+    participant: typeof match.playerA,
+    resolvedProfile: FighterProfile,
+    baseFighter: FighterProfile
+  ): void => {
+    if (!participant) return;
+    const w = 316;
+    const h = 340;
+    const y = 104;
+    const accent = playerId === 1 ? '#38bdf8' : '#ff6b4a';
+
+    ctx.save();
+    ctx.fillStyle = '#111925';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Retrato headSelect
+    drawCircularPortrait(
+      ctx,
+      x + w / 2,
+      y + 74,
+      50,
+      assets.getHeadSelect(baseFighter.id),
+      resolvedProfile,
+      playerId === 1 ? 1 : -1,
+      resolvedProfile.visualStyle.gloveColor
+    );
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(participant.name.toUpperCase(), x + w / 2, y + 144);
+
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = accent;
+    ctx.fillText(baseFighter.name.toUpperCase(), x + w / 2, y + 168);
+
+    // Mini prévia top-down
+    const arenaX = x + 22;
+    const arenaY = y + 188;
+    const arenaW = w - 44;
+    const arenaH = 102;
+    const grad = ctx.createRadialGradient(
+      arenaX + arenaW / 2,
+      arenaY + arenaH / 2,
+      10,
+      arenaX + arenaW / 2,
+      arenaY + arenaH / 2,
+      arenaW * 0.6
+    );
+    grad.addColorStop(0, '#369b63');
+    grad.addColorStop(1, '#216740');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(arenaX, arenaY, arenaW, arenaH, 8);
+    ctx.fill();
+
+    const preview = createPreviewFighter(playerId, resolvedProfile, tournament.animTime);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(arenaX + 1, arenaY + 1, arenaW - 2, arenaH - 2, 7);
+    ctx.clip();
+    ctx.translate(arenaX + arenaW / 2 - (playerId === 1 ? 14 : -14), arenaY + arenaH / 2);
+    ctx.scale(0.84, 0.84);
+    drawFighter(ctx, preview, assets);
+    ctx.restore();
+
+    // Etiqueta de controle
+    let ctrlLabel = playerId === 1 ? 'CONTROLE: WASD + ESPAÇO/F' : 'CONTROLE: SETAS + ENTER/L';
+    if (participant.kind === 'cpu') {
+      ctrlLabel = 'CONTROLADO PELA CPU';
+    } else if (participant.kind === 'lan') {
+      ctrlLabel =
+        tournament.myPeerId && participant.peerId === tournament.myPeerId
+          ? 'VOCÊ CONTROLA (LAN)!'
+          : 'JOGADOR NA REDE (LAN)';
+    }
+
+    ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(ctrlLabel, x + w / 2, y + h - 22);
+    ctx.restore();
+  };
+
+  drawVsCard(42, 1, match.playerA, profileA, baseFighterA);
+  drawVsCard(WORLD_WIDTH - 42 - 316, 2, match.playerB, profileB, baseFighterB);
+
+  // "VS" pulsante no centro
+  const vsScale = 1 + Math.sin(tournament.animTime * 6) * 0.08;
+  ctx.save();
+  ctx.translate(WORLD_WIDTH / 2, 274);
+  ctx.scale(vsScale, vsScale);
+  ctx.font = '900 42px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#090e14';
+  ctx.strokeText('VS', 0, 0);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('VS', 0, 0);
+  ctx.restore();
+
+  // Botão / instrução no rodapé
+  if (tournament.mode !== 'lan_client') {
+    const btnW = 450;
+    const btnH = 40;
+    const bx = WORLD_WIDTH / 2 - btnW / 2;
+    const by = 474;
+    ctx.fillStyle = '#4ade80';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, btnW, btnH, 8);
+    ctx.fill();
+
+    ctx.font = '900 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#052e16';
+    ctx.fillText('🔔 [ESPAÇO / ENTER] SOAR O GONGO E LUTAR!', WORLD_WIDTH / 2, by + btnH / 2);
+
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(
+      `Passe o controle para os competidores · Esc voltar às chaves · Som: ${options.muted ? 'OFF' : 'ON'} (M)`,
+      WORLD_WIDTH / 2,
+      534
+    );
+  } else {
+    const isMyFight =
+      Boolean(tournament.myPeerId) &&
+      (match.playerA.peerId === tournament.myPeerId ||
+        match.playerB.peerId === tournament.myPeerId);
+    ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = isMyFight ? '#4ade80' : '#7dd3fc';
+    ctx.fillText(
+      isMyFight
+        ? 'PREPARE-SE! É A SUA VEZ NO RINGUE! Aguardando Host soar o gongo...'
+        : '👁 Você assistirá esta luta como ESPECTADOR ao vivo...',
+      WORLD_WIDTH / 2,
+      496
+    );
+  }
+
+  ctx.restore();
+}

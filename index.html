@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f1318" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./icon.png" />
+    <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Crab Boxing — Arcade Top-Down</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1318;
+        --panel: #171d26;
+        --border: #2a3444;
+        --text: #e6edf7;
+        --muted: #93a1b5;
+        --p1: #f5f7fa;
+        --p2: #ff6b4a;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at top, #1b2430 0%, var(--bg) 65%);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .app {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 16px;
+        width: 100%;
+        max-width: 860px;
+      }
+
+      .canvas-frame {
+        width: 100%;
+        max-width: 800px;
+        aspect-ratio: 800 / 560;
+        background: #0b0e12;
+        border: 3px solid var(--border);
+        border-radius: 10px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+        position: relative;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      .mute-btn {
+        position: absolute;
+        top: 8px;
+        right: 10px;
+        z-index: 10;
+        padding: 4px 9px;
+        border-radius: 6px;
+        border: 1px solid #334155;
+        background: rgba(11, 16, 23, 0.86);
+        color: #e2e8f0;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease;
+      }
+
+      .mute-btn:hover {
+        border-color: #ffd166;
+        background: rgba(23, 33, 46, 0.95);
+      }
+
+      .mute-btn[aria-pressed="true"] {
+        color: #94a3b8;
+        border-color: #475569;
+      }
+
+      .gamepad-badge {
+        color: #4ade80;
+        font-weight: 700;
+      }
+
+      .controls-bar {
+        width: 100%;
+        max-width: 800px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 14px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px 18px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .controls-bar strong {
+        color: var(--text);
+      }
+
+      .kbd {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        border: 1px solid #3c4a60;
+        background: #222b38;
+        color: var(--text);
+        font-weight: 600;
+        font-size: 12px;
+      }
+
+      .p1-tag {
+        color: #f4f7fb;
+      }
+
+      .p2-tag {
+        color: #ff8c69;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <div class="canvas-frame">
+        <canvas id="game-canvas" width="800" height="560" aria-label="Ringue do Crab Boxing"></canvas>
+        <button id="mute-btn" class="mute-btn" type="button" aria-pressed="false" title="Alternar som (M)">
+          🔊 Som (M)
+        </button>
+      </div>
+      <section class="controls-bar" aria-label="Controles do jogo">
+        <div>
+          <strong class="p1-tag">P1:</strong>
+          <span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> mover ·
+          <span class="kbd">Espaço</span>/<span class="kbd">F</span> socar ·
+          <span class="kbd">E</span>/<span class="kbd">Shift</span> especial
+        </div>
+        <div>
+          <strong class="p2-tag">P2:</strong>
+          <span class="kbd">↑</span><span class="kbd">↓</span><span class="kbd">←</span><span class="kbd">→</span> mover ·
+          <span class="kbd">Enter</span>/<span class="kbd">L</span> socar ·
+          <span class="kbd">K</span>/<span class="kbd">R-Shift</span> especial
+        </div>
+        <div>
+          <span class="kbd">P</span> pausar · <span class="kbd">R</span> reiniciar · <span class="kbd">Esc</span> seleção · <span class="kbd">M</span> som
+          <span id="gamepad-status" class="gamepad-badge" hidden></span>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

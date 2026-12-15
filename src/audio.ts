@@ -1,0 +1,338 @@
+import type { CombatEvent } from './physics';
+
+export class ArcadeAudio {
+  private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  public muted = false;
+
+  private ensureContext(): AudioContext | null {
+    if (this.muted) return null;
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtor) {
+        this.ctx = new AudioCtor();
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const length = Math.floor(ctx.sampleRate * 0.25);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  public unlock(): void {
+    this.ensureContext();
+  }
+
+  public toggleMute(): boolean {
+    this.muted = !this.muted;
+    return this.muted;
+  }
+
+  public playUiMove(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.tone(ctx, ctx.currentTime, 440, 560, 0.045, 'triangle', 0.07);
+  }
+
+  public playUiConfirm(confirmed: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (confirmed) {
+      this.tone(ctx, now, 520, 780, 0.085, 'square', 0.09);
+    } else {
+      this.tone(ctx, now, 360, 240, 0.07, 'triangle', 0.08);
+    }
+  }
+
+  public playUiDisabled(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.tone(ctx, ctx.currentTime, 180, 125, 0.09, 'sawtooth', 0.07);
+  }
+
+  /** Gongo metálico único (início ou fim de round por tempo). */
+  public playBell(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.metallicGongAt(ctx, ctx.currentTime, 0.95, 0.16);
+  }
+
+  /** Sequência rápida de 3 batidas de gongo metálico para KO (100 pontos). */
+  public playKoBellSequence(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.metallicGongAt(ctx, now, 0.45, 0.17);
+    this.metallicGongAt(ctx, now + 0.21, 0.45, 0.17);
+    this.metallicGongAt(ctx, now + 0.42, 1.05, 0.2);
+  }
+
+  /** Fanfarra arcade sintetizada para a cerimônia de Pódio do Campeão. */
+  public playChampionFanfare(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Arpejo triunfal: C5 -> E5 -> G5 -> C6 -> G5 -> C6 (sustentado)
+    const notes: Array<{ freq: number; offset: number; dur: number; vol: number }> = [
+      { freq: 523.25, offset: 0.0, dur: 0.13, vol: 0.14 },
+      { freq: 659.25, offset: 0.12, dur: 0.13, vol: 0.14 },
+      { freq: 783.99, offset: 0.24, dur: 0.13, vol: 0.15 },
+      { freq: 1046.5, offset: 0.36, dur: 0.22, vol: 0.17 },
+      { freq: 783.99, offset: 0.56, dur: 0.12, vol: 0.13 },
+      { freq: 1046.5, offset: 0.68, dur: 0.72, vol: 0.19 },
+    ];
+
+    for (const n of notes) {
+      this.tone(ctx, now + n.offset, n.freq, n.freq * 0.998, n.dur, 'square', n.vol * 0.65);
+      this.tone(ctx, now + n.offset, n.freq * 0.5, n.freq * 0.5, n.dur, 'triangle', n.vol * 0.55);
+    }
+
+    // Acorde brilhante final (C5 + E5 + G5 + C6)
+    const chordStart = now + 0.68;
+    for (const freq of [523.25, 659.25, 783.99]) {
+      this.tone(ctx, chordStart, freq, freq, 0.68, 'triangle', 0.09);
+    }
+  }
+
+  public playEvents(events: CombatEvent[]): void {
+    if (this.muted || events.length === 0) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'punch_swing':
+          this.playSwing(ctx, ev.kind === 'short');
+          break;
+        case 'nose_hit':
+          if (ev.points === 2) {
+            this.playHeavyHit(ctx);
+          } else {
+            this.playLightHit(ctx);
+          }
+          break;
+        case 'blocked':
+          this.playBlockThud(ctx);
+          break;
+        case 'special_ready':
+          this.playSpecialReady(ctx);
+          break;
+        case 'special_start':
+          this.playSpecialStart(ctx, ev.effectType);
+          break;
+        case 'special_hit':
+          this.playSpecialHit(ctx);
+          break;
+        case 'ko':
+          this.playKoBellSequence();
+          break;
+        case 'timeup':
+          this.playBell();
+          break;
+      }
+    }
+  }
+
+  /** Chime brilhante indicando barra de especial em 100%. */
+  private playSpecialReady(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    this.tone(ctx, now, 660, 880, 0.08, 'triangle', 0.12);
+    this.tone(ctx, now + 0.07, 880, 1320, 0.12, 'sine', 0.14);
+  }
+
+  /** Efeito dramático único por personagem ao disparar Golpe Especial. */
+  private playSpecialStart(ctx: AudioContext, effectType: string): void {
+    const now = ctx.currentTime;
+    switch (effectType) {
+      case 'trickster': {
+        // Apito malandro + efeito de mola ("boing!")
+        this.tone(ctx, now, 880, 1420, 0.14, 'sine', 0.14);
+        this.tone(ctx, now + 0.15, 220, 620, 0.14, 'triangle', 0.16);
+        this.tone(ctx, now + 0.28, 560, 260, 0.14, 'triangle', 0.14);
+        this.tone(ctx, now + 0.4, 300, 740, 0.15, 'triangle', 0.15);
+        break;
+      }
+      case 'roar_heavy': {
+        // Rugido grave poderoso
+        this.tone(ctx, now, 110, 62, 0.36, 'sawtooth', 0.18);
+        this.tone(ctx, now + 0.05, 165, 88, 0.32, 'square', 0.11);
+        this.filteredNoise(ctx, now, 0.32, 'lowpass', 480, 1.2, 0.22);
+        break;
+      }
+      case 'fireball': {
+        // Whoosh flamejante ascendente
+        this.filteredNoise(ctx, now, 0.38, 'bandpass', 620, 0.9, 0.24);
+        this.tone(ctx, now, 180, 520, 0.28, 'sawtooth', 0.12);
+        this.filteredNoise(ctx, now + 0.18, 0.25, 'bandpass', 1400, 1.4, 0.18);
+        break;
+      }
+      case 'dash_retreat': {
+        // Zoom de alta velocidade
+        this.tone(ctx, now, 320, 1280, 0.18, 'triangle', 0.14);
+        this.filteredNoise(ctx, now + 0.04, 0.22, 'highpass', 1100, 1.0, 0.16);
+        break;
+      }
+      case 'holy_beam': {
+        // Acorde angelical celestial (C5 + E5 + G5 + B5 + C6)
+        const chord = [523.25, 659.25, 783.99, 987.77, 1046.5];
+        for (let i = 0; i < chord.length; i++) {
+          this.tone(ctx, now + i * 0.04, chord[i], chord[i] * 1.004, 0.58, 'sine', 0.09);
+          this.tone(ctx, now + i * 0.04, chord[i] * 0.5, chord[i] * 0.5, 0.52, 'triangle', 0.05);
+        }
+        break;
+      }
+      default: {
+        this.tone(ctx, now, 220, 740, 0.24, 'sawtooth', 0.13);
+        this.filteredNoise(ctx, now + 0.06, 0.18, 'bandpass', 1200, 1.5, 0.15);
+        break;
+      }
+    }
+  }
+
+  /** Impacto explosivo multi-camada ao acertar Golpe Especial. */
+  private playSpecialHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    this.tone(ctx, now, 150, 32, 0.28, 'sine', 0.35);
+    this.tone(ctx, now, 260, 58, 0.22, 'square', 0.16);
+    this.filteredNoise(ctx, now, 0.16, 'bandpass', 580, 0.8, 0.32);
+    this.tone(ctx, now + 0.05, 580, 920, 0.14, 'triangle', 0.12);
+  }
+
+  private playSwing(ctx: AudioContext, isShort: boolean): void {
+    const now = ctx.currentTime;
+    this.filteredNoise(ctx, now, isShort ? 0.045 : 0.06, 'bandpass', isShort ? 520 : 680, 1.4, 0.055);
+  }
+
+  /** Som seco e estalado para soco de 1 ponto. */
+  private playLightHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    // Transiente seco de impacto
+    this.filteredNoise(ctx, now, 0.055, 'bandpass', 1050, 1.2, 0.22);
+    // Corpo médio-curto
+    this.tone(ctx, now, 280, 105, 0.075, 'triangle', 0.18);
+  }
+
+  /** Impacto mais grave, encorpado e forte para soco de 2 pontos. */
+  private playHeavyHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    // Sub-grave de impacto pesado
+    this.tone(ctx, now, 175, 42, 0.17, 'sine', 0.3);
+    // Estalo encorpado
+    this.filteredNoise(ctx, now, 0.095, 'bandpass', 640, 0.9, 0.28);
+    // Acento arcade marcante
+    this.tone(ctx, now, 220, 72, 0.12, 'square', 0.11);
+  }
+
+  /** Som abafado de bloqueio ao bater nas luvas/braços. */
+  private playBlockThud(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    this.filteredNoise(ctx, now, 0.06, 'lowpass', 320, 0.7, 0.18);
+    this.tone(ctx, now, 125, 62, 0.065, 'sine', 0.15);
+  }
+
+  /** Gongo metálico sintetizado com parciais inarmônicos + ataque percussivo. */
+  private metallicGongAt(
+    ctx: AudioContext,
+    startTime: number,
+    duration: number,
+    masterVol: number
+  ): void {
+    // Ataque metálico do martelo
+    this.filteredNoise(ctx, startTime, 0.025, 'highpass', 1800, 1.0, masterVol * 0.55);
+
+    const partials: Array<{ freq: number; gain: number; decay: number; type: OscillatorType }> = [
+      { freq: 622, gain: 0.45, decay: duration, type: 'sine' },
+      { freq: 948, gain: 0.3, decay: duration * 0.85, type: 'triangle' },
+      { freq: 1412, gain: 0.2, decay: duration * 0.7, type: 'sine' },
+      { freq: 2088, gain: 0.12, decay: duration * 0.5, type: 'sine' },
+    ];
+
+    for (const p of partials) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(p.freq, startTime);
+      // Ligeira desafinação natural do metal
+      osc.frequency.exponentialRampToValueAtTime(p.freq * 0.992, startTime + p.decay);
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(masterVol * p.gain, startTime + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0006, startTime + p.decay);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + p.decay + 0.02);
+    }
+  }
+
+  private tone(
+    ctx: AudioContext,
+    startTime: number,
+    startFreq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType,
+    volume: number
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(startFreq, startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(24, endFreq), startTime + duration);
+
+    gain.gain.setValueAtTime(volume, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.01);
+  }
+
+  private filteredNoise(
+    ctx: AudioContext,
+    startTime: number,
+    duration: number,
+    filterType: BiquadFilterType,
+    freq: number,
+    q: number,
+    volume: number
+  ): void {
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freq, startTime);
+    filter.Q.setValueAtTime(q, startTime);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(startTime);
+    src.stop(startTime + duration + 0.01);
+  }
+}

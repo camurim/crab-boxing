@@ -1,0 +1,174 @@
+[
+  {
+    "id": "bigode",
+    "name": "Bigode",
+    "tagline": "Clássico",
+    "headNormal": "heads/bigode_topdown.png",
+    "headHit": "heads/bigode_hit.png",
+    "headSelect": "heads/bigode_select.png",
+    "headHud": "heads/bigode_hud.png",
+    "visualStyle": {
+      "skinColor": "#e0a97d",
+      "hairColor": "#94a3b8",
+      "headPlaceholder": "mustache",
+      "armType": "sleeve",
+      "armColor": "#64748b",
+      "gloveColor": "#e63946",
+      "wristbandColor": "#f8fafc",
+      "armScale": 1.0
+    },
+    "special": {
+      "name": "Soco da Vigarice",
+      "effectType": "trickster",
+      "color": "#FFD700",
+      "damagePoints": 8
+    }
+  },
+  {
+    "id": "tete",
+    "name": "Teté",
+    "tagline": "Marombado",
+    "headNormal": "heads/tete_topdown.png",
+    "headHit": "heads/tete_hit.png",
+    "headSelect": "heads/tete_select.png",
+    "headHud": "heads/tete_hud.png",
+    "armSprite": "arms/tete_arm.png",
+    "visualStyle": {
+      "skinColor": "#c68652",
+      "hairColor": "#2b1d14",
+      "headPlaceholder": "headband",
+      "armType": "muscular",
+      "armColor": "#c68652",
+      "gloveColor": "#facc15",
+      "wristbandColor": "#ffffff",
+      "armScale": 1.25
+    },
+    "special": {
+      "name": "Soco Anabolizado",
+      "effectType": "roar_heavy",
+      "color": "#FF3B30",
+      "damagePoints": 10
+    }
+  },
+  {
+    "id": "momo",
+    "name": "Momó",
+    "tagline": "Peludo",
+    "headNormal": "heads/momo_topdown.png",
+    "headHit": "heads/momo_hit.png",
+    "headSelect": "heads/momo_select.png",
+    "headHud": "heads/momo_hud.png",
+    "visualStyle": {
+      "skinColor": "#f1c9a5",
+      "hairColor": "#5c3a21",
+      "headPlaceholder": "wild_beard",
+      "armType": "hairy",
+      "armColor": "#f1c9a5",
+      "gloveColor": "#2563eb",
+      "wristbandColor": "#e2e8f0",
+      "armScale": 1.1
+    },
+    "special": {
+      "name": "Soco Bola de Fogo",
+      "effectType": "fireball",
+      "color": "#FF9500",
+      "damagePoints": 9
+    }
+  },
+  {
+    "id": "nando",
+    "name": "Nando",
+    "tagline": "Chefe",
+    "headNormal": "heads/nando_topdown.png",
+    "headHit": "heads/nando_hit.png",
+    "headSelect": "heads/nando_select.png",
+    "headHud": "heads/nando_hud.png",
+    "visualStyle": {
+      "skinColor": "#f1c9a5",
+      "hairColor": "#334155",
+      "headPlaceholder": "classic",
+      "armType": "sleeve",
+      "armColor": "#1e293b",
+      "gloveColor": "#9333ea",
+      "wristbandColor": "#f8fafc",
+      "armScale": 1.05
+    },
+    "special": {
+      "name": "Soco Sagrado",
+      "effectType": "holy_beam",
+      "color": "#5AC8FA",
+      "damagePoints": 9
+    }
+  },
+  {
+    "id": "murim",
+    "name": "Murim",
+    "tagline": "Monstro",
+    "headNormal": "heads/murim_topdown.png",
+    "headHit": "heads/murim_hit.png",
+    "headSelect": "heads/murim_select.png",
+    "headHud": "heads/murim_hud.png",
+    "visualStyle": {
+      "skinColor": "#e4a882",
+      "hairColor": "#3f3c3a",
+      "headPlaceholder": "wild_beard",
+      "armType": "muscular",
+      "armColor": "#e4a882",
+      "gloveColor": "#f97316",
+      "wristbandColor": "#1e293b",
+      "armScale": 1.38
+    },
+    "special": {
+      "name": "Soco da Fuga pra Casa",
+      "effectType": "dash_retreat",
+      "color": "#34C759",
+      "damagePoints": 9
+    }
+  },
+  {
+    "id": "papai",
+    "name": "Papai",
+    "tagline": "Gambiarra",
+    "headNormal": "heads/papai_topdown.png",
+    "headHit": "heads/papai_hit.png",
+    "headSelect": "heads/papai_select.png",
+    "headHud": "heads/papai_hud.png",
+    "visualStyle": {
+      "skinColor": "#e2a884",
+      "hairColor": "#e2e8f0",
+      "headPlaceholder": "classic",
+      "armType": "sleeve",
+      "armColor": "#0f766e",
+      "gloveColor": "#06b6d4",
+      "wristbandColor": "#94a3b8",
+      "armScale": 0.86
+    },
+    "special": {
+      "name": "Soco da Gambiarra",
+      "effectType": "trickster",
+      "color": "#06B6D4",
+      "damagePoints": 9
+    }
+  },
+  {
+    "id": "sparring",
+    "name": "Sparring",
+    "tagline": "Genérico",
+    "visualStyle": {
+      "skinColor": "#e2e8f0",
+      "hairColor": "#334155",
+      "headPlaceholder": "classic",
+      "armType": "classic",
+      "armColor": "#cbd5e1",
+      "gloveColor": "#38bdf8",
+      "wristbandColor": "#f8fafc",
+      "armScale": 1.0
+    },
+    "special": {
+      "name": "Super Soco Arcade",
+      "effectType": "classic_burst",
+      "color": "#38BDF8",
+      "damagePoints": 8
+    }
+  }
+]

@@ -1,0 +1,1435 @@
+export const WORLD_WIDTH = 800;
+export const WORLD_HEIGHT = 560;
+export const HUD_HEIGHT = 76;
+
+export const RING = {
+  left: 56,
+  top: 96,
+  right: 744,
+  bottom: 528,
+  width: 688,
+  height: 432,
+} as const;
+
+export const MATCH_DURATION_SECONDS = 120;
+export const KO_SCORE = 100;
+
+export const FIGHTER_CONSTANTS = {
+  moveSpeed: 245,
+  torsoRadiusX: 32,
+  torsoRadiusY: 32,
+  headRadius: 32,
+  headOffsetX: 0,
+  noseOffsetX: 34,
+  noseHitboxRadius: 10,
+  shoulderOffsetY: 27,
+  gloveRadius: 12,
+  guardGloveOffsetX: 38,
+  guardGloveOffsetY: 27,
+  shortPunchThreshold: 106,
+  shortPunchReach: 70,
+  longPunchReach: 104,
+  specialPunchReach: 132,
+  shortPunchDuration: 0.21,
+  longPunchDuration: 0.27,
+  specialPunchDuration: 0.56,
+  specialFreezeDuration: 0.45,
+  punchCooldown: 0.08,
+  stunDuration: 0.25,
+  specialStunDuration: 0.42,
+  shortKnockbackSpeed: 390,
+  longKnockbackSpeed: 260,
+  specialKnockbackSpeed: 540,
+  roarHeavyKnockbackSpeed: 780,
+  blockPushSpeed: 110,
+  knockbackDecay: 11.5,
+  ropeMarginX: 36,
+  ropeMarginY: 40,
+  specialGainLightHit: 12,
+  specialGainHeavyHit: 20,
+  specialGainTakenHit: 10,
+} as const;
+
+export type ArmSide = 'top' | 'bottom';
+export type PunchKind = 'short' | 'long' | 'special';
+export type Facing = 1 | -1;
+export type MatchStatus = 'playing' | 'paused' | 'ko' | 'timeup';
+export type ArmType = 'sleeve' | 'muscular' | 'hairy' | 'classic';
+export type HeadPlaceholder = 'mustache' | 'headband' | 'wild_beard' | 'classic';
+export type SpecialEffectType =
+  | 'trickster'
+  | 'roar_heavy'
+  | 'fireball'
+  | 'dash_retreat'
+  | 'holy_beam'
+  | 'classic_burst';
+
+export interface SpecialConfig {
+  name: string;
+  effectType: SpecialEffectType;
+  color: string;
+  damagePoints: number;
+}
+
+export const DEFAULT_SPECIAL_CONFIG: SpecialConfig = {
+  name: 'Super Soco Arcade',
+  effectType: 'classic_burst',
+  color: '#38BDF8',
+  damagePoints: 8,
+};
+
+export interface VisualStyle {
+  skinColor: string;
+  hairColor: string;
+  headPlaceholder: HeadPlaceholder;
+  armType: ArmType;
+  armColor: string;
+  gloveColor: string;
+  wristbandColor: string;
+  armScale: number;
+}
+
+export interface FighterProfile {
+  id: string;
+  name: string;
+  tagline?: string;
+  headNormal?: string;
+  headHit?: string;
+  headSelect?: string;
+  headHud?: string;
+  armSprite?: string;
+  visualStyle: VisualStyle;
+  special: SpecialConfig;
+}
+
+export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
+  {
+    id: 'bigode',
+    name: 'Bigode',
+    tagline: 'Clássico',
+    headNormal: 'heads/bigode_topdown.png',
+    headHit: 'heads/bigode_hit.png',
+    headSelect: 'heads/bigode_select.png',
+    headHud: 'heads/bigode_hud.png',
+    visualStyle: {
+      skinColor: '#e0a97d',
+      hairColor: '#94a3b8',
+      headPlaceholder: 'mustache',
+      armType: 'sleeve',
+      armColor: '#64748b',
+      gloveColor: '#e63946',
+      wristbandColor: '#f8fafc',
+      armScale: 1.0,
+    },
+    special: {
+      name: 'Soco da Vigarice',
+      effectType: 'trickster',
+      color: '#FFD700',
+      damagePoints: 8,
+    },
+  },
+  {
+    id: 'tete',
+    name: 'Teté',
+    tagline: 'Marombado',
+    headNormal: 'heads/tete_topdown.png',
+    headHit: 'heads/tete_hit.png',
+    headSelect: 'heads/tete_select.png',
+    headHud: 'heads/tete_hud.png',
+    armSprite: 'arms/tete_arm.png',
+    visualStyle: {
+      skinColor: '#c68652',
+      hairColor: '#2b1d14',
+      headPlaceholder: 'headband',
+      armType: 'muscular',
+      armColor: '#c68652',
+      gloveColor: '#facc15',
+      wristbandColor: '#ffffff',
+      armScale: 1.25,
+    },
+    special: {
+      name: 'Soco Anabolizado',
+      effectType: 'roar_heavy',
+      color: '#FF3B30',
+      damagePoints: 10,
+    },
+  },
+  {
+    id: 'momo',
+    name: 'Momó',
+    tagline: 'Peludo',
+    headNormal: 'heads/momo_topdown.png',
+    headHit: 'heads/momo_hit.png',
+    headSelect: 'heads/momo_select.png',
+    headHud: 'heads/momo_hud.png',
+    visualStyle: {
+      skinColor: '#f1c9a5',
+      hairColor: '#5c3a21',
+      headPlaceholder: 'wild_beard',
+      armType: 'hairy',
+      armColor: '#f1c9a5',
+      gloveColor: '#2563eb',
+      wristbandColor: '#e2e8f0',
+      armScale: 1.1,
+    },
+    special: {
+      name: 'Soco Bola de Fogo',
+      effectType: 'fireball',
+      color: '#FF9500',
+      damagePoints: 9,
+    },
+  },
+  {
+    id: 'nando',
+    name: 'Nando',
+    tagline: 'Chefe',
+    headNormal: 'heads/nando_topdown.png',
+    headHit: 'heads/nando_hit.png',
+    headSelect: 'heads/nando_select.png',
+    headHud: 'heads/nando_hud.png',
+    visualStyle: {
+      skinColor: '#f1c9a5',
+      hairColor: '#334155',
+      headPlaceholder: 'classic',
+      armType: 'sleeve',
+      armColor: '#1e293b',
+      gloveColor: '#9333ea',
+      wristbandColor: '#f8fafc',
+      armScale: 1.05,
+    },
+    special: {
+      name: 'Soco Sagrado',
+      effectType: 'holy_beam',
+      color: '#5AC8FA',
+      damagePoints: 9,
+    },
+  },
+  {
+    id: 'murim',
+    name: 'Murim',
+    tagline: 'Monstro',
+    headNormal: 'heads/murim_topdown.png',
+    headHit: 'heads/murim_hit.png',
+    headSelect: 'heads/murim_select.png',
+    headHud: 'heads/murim_hud.png',
+    visualStyle: {
+      skinColor: '#e4a882',
+      hairColor: '#3f3c3a',
+      headPlaceholder: 'wild_beard',
+      armType: 'muscular',
+      armColor: '#e4a882',
+      gloveColor: '#f97316',
+      wristbandColor: '#1e293b',
+      armScale: 1.38,
+    },
+    special: {
+      name: 'Soco da Fuga pra Casa',
+      effectType: 'dash_retreat',
+      color: '#34C759',
+      damagePoints: 9,
+    },
+  },
+  {
+    id: 'papai',
+    name: 'Papai',
+    tagline: 'Gambiarra',
+    headNormal: 'heads/papai_topdown.png',
+    headHit: 'heads/papai_hit.png',
+    headSelect: 'heads/papai_select.png',
+    headHud: 'heads/papai_hud.png',
+    visualStyle: {
+      skinColor: '#e2a884',
+      hairColor: '#e2e8f0',
+      headPlaceholder: 'classic',
+      armType: 'sleeve',
+      armColor: '#0f766e',
+      gloveColor: '#06b6d4',
+      wristbandColor: '#94a3b8',
+      armScale: 0.86,
+    },
+    special: {
+      name: 'Soco da Gambiarra',
+      effectType: 'trickster',
+      color: '#06B6D4',
+      damagePoints: 9,
+    },
+  },
+  {
+    id: 'sparring',
+    name: 'Sparring',
+    tagline: 'Genérico',
+    visualStyle: {
+      skinColor: '#e2e8f0',
+      hairColor: '#334155',
+      headPlaceholder: 'classic',
+      armType: 'classic',
+      armColor: '#cbd5e1',
+      gloveColor: '#38bdf8',
+      wristbandColor: '#f8fafc',
+      armScale: 1.0,
+    },
+    special: {
+      name: 'Super Soco Arcade',
+      effectType: 'classic_burst',
+      color: '#38BDF8',
+      damagePoints: 8,
+    },
+  },
+];
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface FighterInput {
+  moveX: number; // -1, 0, 1
+  moveY: number; // -1, 0, 1
+  punchPressed: boolean; // edge-triggered
+  specialPressed?: boolean; // edge-triggered (botão dedicado ou hold 0.35s)
+}
+
+export interface PunchState {
+  active: boolean;
+  arm: ArmSide;
+  kind: PunchKind;
+  elapsed: number;
+  duration: number;
+  hitResolved: boolean;
+  wasBlocked: boolean;
+}
+
+export interface Fighter {
+  id: 1 | 2;
+  name: string;
+  profile: FighterProfile;
+  x: number;
+  y: number;
+  facing: Facing;
+  score: number;
+  stunTimer: number;
+  hitFlashTimer: number;
+  knockbackVx: number;
+  knockbackVy: number;
+  punchCooldownTimer: number;
+  nextArm: ArmSide;
+  punch: PunchState;
+  cornered: boolean;
+  specialMeter: number; // 0..100
+  isSpecialReady: boolean;
+  specialActive: boolean;
+  specialRetreatDone: boolean;
+}
+
+export interface ArmGeometry {
+  shoulder: Vec2;
+  elbow: Vec2;
+  glove: Vec2;
+  extension: number;
+}
+
+export interface FighterGeometry {
+  head: Vec2;
+  nose: Vec2;
+  topArm: ArmGeometry;
+  bottomArm: ArmGeometry;
+}
+
+export interface FloatingEffect {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  elapsed: number;
+  duration: number;
+  scale: number;
+}
+
+export interface ImpactSpark {
+  x: number;
+  y: number;
+  color: string;
+  radius: number;
+  elapsed: number;
+  duration: number;
+}
+
+export interface ImpactParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rotation: number;
+  spin: number;
+  size: number;
+  color: string;
+  shape: 'star' | 'dot' | 'bill' | 'dust';
+  elapsed: number;
+  duration: number;
+}
+
+export type CombatEvent =
+  | { type: 'punch_swing'; attackerId: 1 | 2; kind: PunchKind }
+  | { type: 'nose_hit'; attackerId: 1 | 2; defenderId: 1 | 2; points: 1 | 2; x: number; y: number }
+  | { type: 'blocked'; attackerId: 1 | 2; defenderId: 1 | 2; x: number; y: number }
+  | { type: 'special_ready'; fighterId: 1 | 2 }
+  | {
+      type: 'special_start';
+      attackerId: 1 | 2;
+      name: string;
+      effectType: SpecialEffectType;
+      color: string;
+    }
+  | {
+      type: 'special_hit';
+      attackerId: 1 | 2;
+      defenderId: 1 | 2;
+      points: number;
+      color: string;
+      x: number;
+      y: number;
+    }
+  | { type: 'ko'; winnerId: 1 | 2 }
+  | { type: 'timeup'; winnerId: 1 | 2 | 0 };
+
+export interface SpecialVisualState {
+  attackerId: 1 | 2;
+  effectType: SpecialEffectType;
+  color: string;
+  originX: number;
+  originY: number;
+  tipX: number;
+  tipY: number;
+  progress: number;
+}
+
+export interface GameState {
+  fighters: [Fighter, Fighter];
+  timeRemaining: number;
+  status: MatchStatus;
+  winnerId: 0 | 1 | 2; // 0 = empate ou sem vencedor
+  winReason: 'ko' | 'points' | 'draw' | null;
+  activeSpecialPlayerId: 0 | 1 | 2; // Trava global de exclusividade para golpes especiais
+  specialFreezeTimer: number; // Hit-stop dramático (~0.45s) ao disparar especial
+  specialBannerAttackerId: 0 | 1 | 2;
+  specialBannerText: string | null;
+  specialBannerColor: string;
+  specialBannerTimer: number;
+  specialEffect: SpecialVisualState | null;
+  shakeTimer: number;
+  shakeIntensity: number;
+  matchEndDelay: number;
+  floatingEffects: FloatingEffect[];
+  impactSparks: ImpactSpark[];
+  particles: ImpactParticle[];
+  events: CombatEvent[];
+}
+
+function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
+  const isP1 = id === 1;
+  return {
+    id,
+    name: profile.name,
+    profile,
+    x: isP1 ? RING.left + RING.width * 0.3 : RING.left + RING.width * 0.7,
+    y: RING.top + RING.height * 0.5,
+    facing: isP1 ? 1 : -1,
+    score: 0,
+    stunTimer: 0,
+    hitFlashTimer: 0,
+    knockbackVx: 0,
+    knockbackVy: 0,
+    punchCooldownTimer: 0,
+    nextArm: 'top',
+    punch: {
+      active: false,
+      arm: 'top',
+      kind: 'long',
+      elapsed: 0,
+      duration: FIGHTER_CONSTANTS.longPunchDuration,
+      hitResolved: false,
+      wasBlocked: false,
+    },
+    cornered: false,
+    specialMeter: 0,
+    isSpecialReady: false,
+    specialActive: false,
+    specialRetreatDone: false,
+  };
+}
+
+export function createInitialGameState(
+  profiles?: [FighterProfile, FighterProfile]
+): GameState {
+  const p1Profile = profiles ? profiles[0] : DEFAULT_FIGHTER_PROFILES[0];
+  const p2Profile = profiles ? profiles[1] : DEFAULT_FIGHTER_PROFILES[1];
+  return {
+    fighters: [createFighter(1, p1Profile), createFighter(2, p2Profile)],
+    timeRemaining: MATCH_DURATION_SECONDS,
+    status: 'playing',
+    winnerId: 0,
+    winReason: null,
+    activeSpecialPlayerId: 0,
+    specialFreezeTimer: 0,
+    specialBannerAttackerId: 0,
+    specialBannerText: null,
+    specialBannerColor: '#ffd166',
+    specialBannerTimer: 0,
+    specialEffect: null,
+    shakeTimer: 0,
+    shakeIntensity: 0,
+    matchEndDelay: 0,
+    floatingEffects: [],
+    impactSparks: [],
+    particles: [],
+    events: [],
+  };
+}
+
+function spawnImpactParticles(
+  state: GameState,
+  x: number,
+  y: number,
+  dirX: Facing,
+  kind: 'heavy' | 'light' | 'block'
+): void {
+  const count = kind === 'heavy' ? 11 : kind === 'light' ? 4 : 3;
+  const heavyColors = ['#ffd166', '#ffffff', '#ff9f1c', '#ffe66d'];
+  const lightColors = ['#ffffff', '#fca5a5'];
+  const blockColors = ['#cbd5e1', '#94a3b8'];
+
+  for (let i = 0; i < count; i++) {
+    const spread = kind === 'heavy' ? Math.PI * 1.15 : Math.PI * 0.85;
+    const baseAngle = dirX > 0 ? 0 : Math.PI;
+    const angle = baseAngle + (Math.random() - 0.5) * spread;
+    const speed =
+      kind === 'heavy'
+        ? 110 + Math.random() * 190
+        : kind === 'light'
+          ? 75 + Math.random() * 110
+          : 50 + Math.random() * 70;
+
+    const isStar = kind === 'heavy' && i < 6;
+    const palette =
+      kind === 'heavy' ? heavyColors : kind === 'light' ? lightColors : blockColors;
+
+    state.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      rotation: Math.random() * Math.PI * 2,
+      spin: (Math.random() - 0.5) * 14,
+      size: isStar ? 5.5 + Math.random() * 3.5 : 2.6 + Math.random() * 2.2,
+      color: palette[i % palette.length],
+      shape: isStar ? 'star' : 'dot',
+      elapsed: 0,
+      duration: kind === 'heavy' ? 0.34 + Math.random() * 0.18 : 0.2 + Math.random() * 0.1,
+    });
+  }
+}
+
+export function getPunchExtension(punch: PunchState): number {
+  if (!punch.active || punch.duration <= 0) {
+    return 0;
+  }
+  const t = Math.min(1, Math.max(0, punch.elapsed / punch.duration));
+
+  if (punch.kind === 'special') {
+    // Wind-up curto (0..0.24), disparo explosivo (0.24..0.44), pico sustentado (0.44..0.68), retração (0.68..1.0)
+    if (t < 0.24) {
+      return (t / 0.24) * 0.14;
+    }
+    if (t < 0.44) {
+      const p = (t - 0.24) / 0.2;
+      return 0.14 + (1 - (1 - p) * (1 - p)) * 0.86;
+    }
+    if (t < 0.68) {
+      return 1;
+    }
+    const p = (t - 0.68) / 0.32;
+    return 1 - p * p;
+  }
+
+  // Fase de ida rápida (0..0.38), pico curto (0.38..0.52), retração suave (0.52..1.0)
+  let factor: number;
+  if (t < 0.38) {
+    const p = t / 0.38;
+    factor = 1 - (1 - p) * (1 - p);
+  } else if (t < 0.52) {
+    factor = 1;
+  } else {
+    const p = (t - 0.52) / 0.48;
+    factor = 1 - p * p;
+  }
+
+  if (punch.wasBlocked) {
+    factor *= 0.65;
+  }
+  return factor;
+}
+
+export function isPunchActiveHitWindow(punch: PunchState): boolean {
+  if (!punch.active || punch.hitResolved || punch.duration <= 0) {
+    return false;
+  }
+  const t = punch.elapsed / punch.duration;
+  if (punch.kind === 'special') {
+    return t >= 0.26 && t <= 0.7;
+  }
+  return t >= 0.16 && t <= 0.58;
+}
+
+export function getFighterGeometry(fighter: Fighter): FighterGeometry {
+  const f = fighter.facing;
+  const stunRecoil = fighter.stunTimer > 0 ? -4 * (fighter.stunTimer / FIGHTER_CONSTANTS.stunDuration) : 0;
+
+  const head: Vec2 = {
+    x: fighter.x + f * (FIGHTER_CONSTANTS.headOffsetX + stunRecoil),
+    y: fighter.y,
+  };
+
+  const nose: Vec2 = {
+    x: fighter.x + f * (FIGHTER_CONSTANTS.noseOffsetX + stunRecoil),
+    y: fighter.y,
+  };
+
+  const buildArm = (side: ArmSide): ArmGeometry => {
+    const sideSign = side === 'top' ? -1 : 1;
+    const isPunchingThisArm = fighter.punch.active && fighter.punch.arm === side;
+    const ext = isPunchingThisArm ? getPunchExtension(fighter.punch) : 0;
+    const maxReach =
+      fighter.punch.kind === 'special'
+        ? FIGHTER_CONSTANTS.specialPunchReach
+        : fighter.punch.kind === 'short'
+          ? FIGHTER_CONSTANTS.shortPunchReach
+          : FIGHTER_CONSTANTS.longPunchReach;
+
+    const shoulder: Vec2 = {
+      x: fighter.x + f * (-4 + ext * 7),
+      y: fighter.y + sideSign * FIGHTER_CONSTANTS.shoulderOffsetY,
+    };
+
+    const guardGloveX = fighter.x + f * FIGHTER_CONSTANTS.guardGloveOffsetX;
+    const guardGloveY = fighter.y + sideSign * FIGHTER_CONSTANTS.guardGloveOffsetY;
+
+    const targetGloveX = fighter.x + f * maxReach;
+    const targetGloveY = fighter.y + sideSign * 6;
+    // Fecha rapidamente para o eixo central ao iniciar o soco
+    const lateralBlend = Math.min(1, ext * 1.45);
+
+    const glove: Vec2 = {
+      x: guardGloveX + (targetGloveX - guardGloveX) * ext,
+      y: guardGloveY + (targetGloveY - guardGloveY) * lateralBlend,
+    };
+
+    const elbowBendOut = sideSign * (16 * (1 - ext * 0.72));
+    const elbow: Vec2 = {
+      x: (shoulder.x + glove.x) * 0.5 - f * (4 * (1 - ext)),
+      y: (shoulder.y + glove.y) * 0.5 + elbowBendOut,
+    };
+
+    return { shoulder, elbow, glove, extension: ext };
+  };
+
+  return {
+    head,
+    nose,
+    topArm: buildArm('top'),
+    bottomArm: buildArm('bottom'),
+  };
+}
+
+function clampFighterToRing(fighter: Fighter): void {
+  const minX = RING.left + FIGHTER_CONSTANTS.ropeMarginX;
+  const maxX = RING.right - FIGHTER_CONSTANTS.ropeMarginX;
+  const minY = RING.top + FIGHTER_CONSTANTS.ropeMarginY;
+  const maxY = RING.bottom - FIGHTER_CONSTANTS.ropeMarginY;
+
+  let hitRope = false;
+  if (fighter.x <= minX) {
+    fighter.x = minX;
+    if (fighter.knockbackVx < 0) fighter.knockbackVx = 0;
+    hitRope = true;
+  } else if (fighter.x >= maxX) {
+    fighter.x = maxX;
+    if (fighter.knockbackVx > 0) fighter.knockbackVx = 0;
+    hitRope = true;
+  }
+
+  if (fighter.y <= minY) {
+    fighter.y = minY;
+    if (fighter.knockbackVy < 0) fighter.knockbackVy = 0;
+    hitRope = true;
+  } else if (fighter.y >= maxY) {
+    fighter.y = maxY;
+    if (fighter.knockbackVy > 0) fighter.knockbackVy = 0;
+    hitRope = true;
+  }
+
+  fighter.cornered = hitRope;
+}
+
+function resolveBodyCollision(f1: Fighter, f2: Fighter): void {
+  const rx = FIGHTER_CONSTANTS.torsoRadiusX * 2;
+  const ry = FIGHTER_CONSTANTS.torsoRadiusY * 2;
+
+  let dx = f2.x - f1.x;
+  let dy = f2.y - f1.y;
+
+  if (dx === 0 && dy === 0) {
+    dx = 0.01;
+  }
+
+  const nx = dx / rx;
+  const ny = dy / ry;
+  const distSq = nx * nx + ny * ny;
+
+  if (distSq >= 1) {
+    return;
+  }
+
+  const dist = Math.sqrt(distSq);
+  const overlap = 1 - dist;
+  const pushX = (nx / dist) * overlap * rx * 0.5;
+  const pushY = (ny / dist) * overlap * ry * 0.5;
+
+  f1.x -= pushX;
+  f1.y -= pushY;
+  f2.x += pushX;
+  f2.y += pushY;
+
+  clampFighterToRing(f1);
+  clampFighterToRing(f2);
+
+  // Segunda passada caso um dos lutadores esteja encurralado nas cordas
+  const dx2 = f2.x - f1.x;
+  const dy2 = f2.y - f1.y;
+  const nx2 = dx2 / rx;
+  const ny2 = dy2 / ry;
+  const distSq2 = nx2 * nx2 + ny2 * ny2;
+  if (distSq2 < 1 && distSq2 > 0) {
+    const dist2 = Math.sqrt(distSq2);
+    const overlap2 = 1 - dist2;
+    const remX = (nx2 / dist2) * overlap2 * rx;
+    const remY = (ny2 / dist2) * overlap2 * ry;
+
+    if (f1.cornered && !f2.cornered) {
+      f2.x += remX;
+      f2.y += remY;
+    } else if (f2.cornered && !f1.cornered) {
+      f1.x -= remX;
+      f1.y -= remY;
+    } else {
+      f1.x -= remX * 0.5;
+      f1.y -= remY * 0.5;
+      f2.x += remX * 0.5;
+      f2.y += remY * 0.5;
+    }
+    clampFighterToRing(f1);
+    clampFighterToRing(f2);
+  }
+}
+
+function updateFacing(f1: Fighter, f2: Fighter): void {
+  if (f1.x < f2.x - 0.5) {
+    f1.facing = 1;
+    f2.facing = -1;
+  } else if (f1.x > f2.x + 0.5) {
+    f1.facing = -1;
+    f2.facing = 1;
+  }
+}
+
+function circlesOverlap(a: Vec2, ra: number, b: Vec2, rb: number): boolean {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const sum = ra + rb;
+  return dx * dx + dy * dy <= sum * sum;
+}
+
+function circleOverlapsEllipse(
+  circle: Vec2,
+  radius: number,
+  ellipseCenter: Vec2,
+  rx: number,
+  ry: number
+): boolean {
+  const dx = (circle.x - ellipseCenter.x) / (rx + radius);
+  const dy = (circle.y - ellipseCenter.y) / (ry + radius);
+  return dx * dx + dy * dy <= 1;
+}
+
+function spawnSpecialParticles(
+  state: GameState,
+  x: number,
+  y: number,
+  dirX: Facing,
+  effectType: SpecialEffectType,
+  color: string
+): void {
+  if (effectType === 'trickster') {
+    // Notas de dinheiro + estrelas douradas
+    for (let i = 0; i < 14; i++) {
+      const angle = (Math.random() - 0.5) * Math.PI * 1.4 + (dirX > 0 ? 0 : Math.PI);
+      const speed = 90 + Math.random() * 170;
+      const isBill = i % 2 === 0;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 12,
+        size: isBill ? 8 : 6.5,
+        color: isBill ? '#4ade80' : '#FFD700',
+        shape: isBill ? 'bill' : 'star',
+        elapsed: 0,
+        duration: 0.45 + Math.random() * 0.25,
+      });
+    }
+    return;
+  }
+
+  if (effectType === 'dash_retreat') {
+    // Partículas de poeira nos pés + faíscas verde-neon
+    for (let i = 0; i < 10; i++) {
+      const angle = Math.PI * (dirX > 0 ? 1 : 0) + (Math.random() - 0.5) * 1.2;
+      const speed = 55 + Math.random() * 110;
+      state.particles.push({
+        x,
+        y: y + (Math.random() - 0.5) * 24,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI,
+        spin: (Math.random() - 0.5) * 5,
+        size: 6 + Math.random() * 5,
+        color: i < 6 ? '#cbd5e1' : color,
+        shape: i < 6 ? 'dust' : 'dot',
+        elapsed: 0,
+        duration: 0.35 + Math.random() * 0.2,
+      });
+    }
+    return;
+  }
+
+  // Demais especiais: rajada intensa na cor do personagem
+  for (let i = 0; i < 14; i++) {
+    const angle = (Math.random() - 0.5) * Math.PI * 1.3 + (dirX > 0 ? 0 : Math.PI);
+    const speed = 110 + Math.random() * 210;
+    state.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      rotation: Math.random() * Math.PI * 2,
+      spin: (Math.random() - 0.5) * 14,
+      size: i < 7 ? 7 : 3.8,
+      color: i % 3 === 0 ? '#ffffff' : color,
+      shape: i < 7 ? 'star' : 'dot',
+      elapsed: 0,
+      duration: 0.35 + Math.random() * 0.22,
+    });
+  }
+}
+
+function addSpecialMeter(fighter: Fighter, amount: number, state: GameState): void {
+  if (fighter.specialActive || amount <= 0) return;
+  const wasReady = fighter.isSpecialReady;
+  fighter.specialMeter = Math.min(100, fighter.specialMeter + amount);
+  fighter.isSpecialReady = fighter.specialMeter >= 100;
+  if (!wasReady && fighter.isSpecialReady) {
+    state.events.push({ type: 'special_ready', fighterId: fighter.id });
+  }
+}
+
+function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): void {
+  // Trava global: impede dois especiais simultâneos
+  if (state.activeSpecialPlayerId !== 0 || !attacker.isSpecialReady) {
+    return;
+  }
+
+  const special = attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+  const dy = defender.y - attacker.y;
+  const chosenArm: ArmSide = Math.abs(dy) > 6 ? (dy < 0 ? 'top' : 'bottom') : attacker.nextArm;
+  attacker.nextArm = chosenArm === 'top' ? 'bottom' : 'top';
+
+  attacker.specialMeter = 0;
+  attacker.isSpecialReady = false;
+  attacker.specialActive = true;
+  attacker.specialRetreatDone = false;
+  state.activeSpecialPlayerId = attacker.id;
+
+  // Hit-stop dramático de ~0.45s com Callout atravessando o centro da tela
+  state.specialFreezeTimer = FIGHTER_CONSTANTS.specialFreezeDuration;
+  state.specialBannerAttackerId = attacker.id;
+  state.specialBannerText = special.name.toUpperCase();
+  state.specialBannerColor = special.color;
+  state.specialBannerTimer = 1.15;
+
+  // Impulso inicial agressivo na direção do oponente (aplicado logo após o hit-stop)
+  attacker.knockbackVx =
+    attacker.facing * (special.effectType === 'dash_retreat' ? 420 : 195);
+  attacker.knockbackVy = Math.max(-130, Math.min(130, dy * 1.6));
+
+  attacker.punch = {
+    active: true,
+    arm: chosenArm,
+    kind: 'special',
+    elapsed: 0,
+    duration: FIGHTER_CONSTANTS.specialPunchDuration,
+    hitResolved: false,
+    wasBlocked: false,
+  };
+
+  state.events.push({
+    type: 'special_start',
+    attackerId: attacker.id,
+    name: special.name,
+    effectType: special.effectType,
+    color: special.color,
+  });
+}
+
+function startPunch(attacker: Fighter, defender: Fighter, state: GameState): void {
+  const dy = defender.y - attacker.y;
+  let chosenArm: ArmSide;
+  if (Math.abs(dy) > 6) {
+    chosenArm = dy < 0 ? 'top' : 'bottom';
+  } else {
+    chosenArm = attacker.nextArm;
+  }
+  attacker.nextArm = chosenArm === 'top' ? 'bottom' : 'top';
+
+  const centerDist = Math.hypot(defender.x - attacker.x, defender.y - attacker.y);
+  const kind: PunchKind =
+    centerDist <= FIGHTER_CONSTANTS.shortPunchThreshold ? 'short' : 'long';
+
+  attacker.punch = {
+    active: true,
+    arm: chosenArm,
+    kind,
+    elapsed: 0,
+    duration:
+      kind === 'short'
+        ? FIGHTER_CONSTANTS.shortPunchDuration
+        : FIGHTER_CONSTANTS.longPunchDuration,
+    hitResolved: false,
+    wasBlocked: false,
+  };
+
+  state.events.push({
+    type: 'punch_swing',
+    attackerId: attacker.id,
+    kind,
+  });
+}
+
+function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState): void {
+  if (!isPunchActiveHitWindow(attacker.punch)) {
+    return;
+  }
+
+  const isSpecial = attacker.punch.kind === 'special';
+  const atkGeom = getFighterGeometry(attacker);
+  const defGeom = getFighterGeometry(defender);
+  const atkGlove =
+    attacker.punch.arm === 'top' ? atkGeom.topArm.glove : atkGeom.bottomArm.glove;
+  const gloveRadius = FIGHTER_CONSTANTS.gloveRadius * (isSpecial ? 1.45 : 1);
+  const noseRadius = FIGHTER_CONSTANTS.noseHitboxRadius * (isSpecial ? 1.4 : 1);
+
+  // 1. Verifica se a luva do atacante acertou a hitbox do NARIZ do oponente
+  const hitsNose = circlesOverlap(atkGlove, gloveRadius, defGeom.nose, noseRadius);
+
+  // Golpe Especial tem prioridade de hitbox sobre socos normais / guarda
+  const defGloves = [defGeom.topArm.glove, defGeom.bottomArm.glove];
+  const interceptsGuardFront =
+    !isSpecial &&
+    defGloves.some((defGlove) => {
+      const overlapsGlove = circlesOverlap(atkGlove, gloveRadius * 0.9, defGlove, gloveRadius * 0.9);
+      if (!overlapsGlove) return false;
+      return Math.abs(defGlove.y - atkGlove.y) < 14;
+    });
+
+  if (hitsNose && !interceptsGuardFront) {
+    attacker.punch.hitResolved = true;
+
+    if (isSpecial) {
+      const special = attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+      const points = Math.max(1, Math.round(special.damagePoints));
+      attacker.score = Math.min(KO_SCORE, attacker.score + points);
+
+      defender.stunTimer = FIGHTER_CONSTANTS.specialStunDuration;
+      defender.hitFlashTimer = 0.34;
+      defender.punch.active = false;
+      if (defender.specialActive) {
+        defender.specialActive = false;
+        if (state.activeSpecialPlayerId === defender.id) {
+          state.activeSpecialPlayerId = 0;
+        }
+      }
+
+      const knockSpeed =
+        special.effectType === 'roar_heavy'
+          ? FIGHTER_CONSTANTS.roarHeavyKnockbackSpeed
+          : FIGHTER_CONSTANTS.specialKnockbackSpeed;
+      defender.knockbackVx = attacker.facing * knockSpeed;
+      defender.knockbackVy = (defender.y - attacker.y) * 1.8;
+
+      // Murim ("dash_retreat"): ao acertar, já dispara a fuga pra trás imediatamente
+      if (special.effectType === 'dash_retreat' && !attacker.specialRetreatDone) {
+        attacker.specialRetreatDone = true;
+        attacker.knockbackVx = -attacker.facing * 460;
+        spawnSpecialParticles(state, attacker.x, attacker.y, attacker.facing, 'dash_retreat', special.color);
+      }
+
+      // Defensor ganha carga de virada ao levar golpe
+      addSpecialMeter(defender, FIGHTER_CONSTANTS.specialGainTakenHit, state);
+
+      state.shakeTimer = special.effectType === 'roar_heavy' ? 0.34 : 0.28;
+      state.shakeIntensity = special.effectType === 'roar_heavy' ? 14 : 11;
+
+      state.floatingEffects.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y - 20,
+        vy: -68,
+        text: `+${points}!`,
+        color: special.color,
+        elapsed: 0,
+        duration: 0.9,
+        scale: 1.55,
+      });
+
+      state.impactSparks.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y,
+        color: special.color,
+        radius: special.effectType === 'roar_heavy' ? 46 : 38,
+        elapsed: 0,
+        duration: 0.26,
+      });
+
+      spawnSpecialParticles(
+        state,
+        defGeom.nose.x,
+        defGeom.nose.y,
+        attacker.facing,
+        special.effectType,
+        special.color
+      );
+
+      state.events.push({
+        type: 'special_hit',
+        attackerId: attacker.id,
+        defenderId: defender.id,
+        points,
+        color: special.color,
+        x: defGeom.nose.x,
+        y: defGeom.nose.y,
+      });
+
+      if (attacker.score >= KO_SCORE) {
+        state.status = 'ko';
+        state.winnerId = attacker.id;
+        state.winReason = 'ko';
+        state.activeSpecialPlayerId = 0;
+        state.matchEndDelay = 0.7;
+        state.events.push({ type: 'ko', winnerId: attacker.id });
+      }
+      return;
+    }
+
+    const points: 1 | 2 = attacker.punch.kind === 'short' ? 2 : 1;
+    attacker.score = Math.min(KO_SCORE, attacker.score + points);
+
+    // Enche o medidor de especial do atacante (+12% em 1pt, +20% em 2pts) e do defensor (+10%)
+    addSpecialMeter(
+      attacker,
+      points === 2
+        ? FIGHTER_CONSTANTS.specialGainHeavyHit
+        : FIGHTER_CONSTANTS.specialGainLightHit,
+      state
+    );
+    addSpecialMeter(defender, FIGHTER_CONSTANTS.specialGainTakenHit, state);
+
+    defender.stunTimer = FIGHTER_CONSTANTS.stunDuration;
+    defender.hitFlashTimer = 0.22;
+    defender.punch.active = false;
+
+    const knockSpeed =
+      points === 2
+        ? FIGHTER_CONSTANTS.shortKnockbackSpeed
+        : FIGHTER_CONSTANTS.longKnockbackSpeed;
+    defender.knockbackVx = attacker.facing * knockSpeed;
+    defender.knockbackVy = (defender.y - attacker.y) * 1.4;
+
+    state.shakeTimer = points === 2 ? 0.2 : 0.09;
+    state.shakeIntensity = points === 2 ? 7.5 : 3.2;
+
+    state.floatingEffects.push({
+      x: defGeom.nose.x,
+      y: defGeom.nose.y - 16,
+      vy: -58,
+      text: points === 2 ? '+2' : '+1',
+      color: points === 2 ? '#ffd166' : '#ffffff',
+      elapsed: 0,
+      duration: 0.68,
+      scale: points === 2 ? 1.3 : 1.0,
+    });
+
+    state.impactSparks.push({
+      x: defGeom.nose.x,
+      y: defGeom.nose.y,
+      color: points === 2 ? '#ffd166' : '#ff6b6b',
+      radius: points === 2 ? 24 : 15,
+      elapsed: 0,
+      duration: 0.18,
+    });
+
+    spawnImpactParticles(
+      state,
+      defGeom.nose.x,
+      defGeom.nose.y,
+      attacker.facing,
+      points === 2 ? 'heavy' : 'light'
+    );
+
+    state.events.push({
+      type: 'nose_hit',
+      attackerId: attacker.id,
+      defenderId: defender.id,
+      points,
+      x: defGeom.nose.x,
+      y: defGeom.nose.y,
+    });
+
+    if (attacker.score >= KO_SCORE) {
+      state.status = 'ko';
+      state.winnerId = attacker.id;
+      state.winReason = 'ko';
+      state.activeSpecialPlayerId = 0;
+      state.matchEndDelay = 0.7;
+      state.events.push({ type: 'ko', winnerId: attacker.id });
+    }
+    return;
+  }
+
+  // 2. Se não acertou o nariz, verifica bloqueio/empurrão nos braços, luvas ou ombros
+  const guardHitRadius = gloveRadius * 0.78;
+  const hitsGuardOrArms =
+    circlesOverlap(atkGlove, guardHitRadius, defGeom.topArm.glove, guardHitRadius) ||
+    circlesOverlap(atkGlove, guardHitRadius, defGeom.bottomArm.glove, guardHitRadius) ||
+    circlesOverlap(atkGlove, guardHitRadius, defGeom.topArm.elbow, 8) ||
+    circlesOverlap(atkGlove, guardHitRadius, defGeom.bottomArm.elbow, 8) ||
+    circlesOverlap(atkGlove, guardHitRadius, defGeom.topArm.shoulder, 10) ||
+    circlesOverlap(atkGlove, guardHitRadius, defGeom.bottomArm.shoulder, 10) ||
+    circleOverlapsEllipse(
+      atkGlove,
+      gloveRadius * 0.75,
+      { x: defender.x, y: defender.y },
+      FIGHTER_CONSTANTS.torsoRadiusX,
+      FIGHTER_CONSTANTS.torsoRadiusY
+    );
+
+  if (hitsGuardOrArms) {
+    attacker.punch.hitResolved = true;
+    attacker.punch.wasBlocked = true;
+
+    // Empurra levemente sem pontuar e sem stun
+    defender.knockbackVx += attacker.facing * FIGHTER_CONSTANTS.blockPushSpeed;
+
+    state.impactSparks.push({
+      x: atkGlove.x,
+      y: atkGlove.y,
+      color: '#cbd5e1',
+      radius: 12,
+      elapsed: 0,
+      duration: 0.14,
+    });
+
+    spawnImpactParticles(state, atkGlove.x, atkGlove.y, attacker.facing, 'block');
+
+    state.events.push({
+      type: 'blocked',
+      attackerId: attacker.id,
+      defenderId: defender.id,
+      x: atkGlove.x,
+      y: atkGlove.y,
+    });
+  }
+}
+
+function stepFighter(
+  fighter: Fighter,
+  opponent: Fighter,
+  input: FighterInput,
+  dt: number,
+  state: GameState
+): void {
+  if (fighter.stunTimer > 0) {
+    fighter.stunTimer = Math.max(0, fighter.stunTimer - dt);
+  }
+  if (fighter.hitFlashTimer > 0) {
+    fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
+  }
+  if (fighter.punchCooldownTimer > 0) {
+    fighter.punchCooldownTimer = Math.max(0, fighter.punchCooldownTimer - dt);
+  }
+
+  // Avança animação do soco (normal ou especial)
+  if (fighter.punch.active) {
+    fighter.punch.elapsed += dt;
+
+    // Efeito característico do Murim ("dash_retreat"): mesmo errando, foge para trás após o golpe com poeira
+    if (
+      fighter.specialActive &&
+      !fighter.specialRetreatDone &&
+      fighter.profile.special?.effectType === 'dash_retreat' &&
+      fighter.punch.elapsed >= fighter.punch.duration * 0.56
+    ) {
+      fighter.specialRetreatDone = true;
+      fighter.knockbackVx = -fighter.facing * 460;
+      spawnSpecialParticles(
+        state,
+        fighter.x,
+        fighter.y,
+        fighter.facing,
+        'dash_retreat',
+        fighter.profile.special.color
+      );
+    }
+
+    // Rastro contínuo de fumaça/faíscas para Momó (fireball) e notas para Bigode (trickster)
+    if (
+      fighter.specialActive &&
+      fighter.punch.elapsed > fighter.punch.duration * 0.22 &&
+      fighter.punch.elapsed < fighter.punch.duration * 0.65 &&
+      Math.random() < 0.35
+    ) {
+      const geom = getFighterGeometry(fighter);
+      const g = fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
+      const eff = fighter.profile.special?.effectType;
+      if (eff === 'fireball') {
+        state.particles.push({
+          x: g.x - fighter.facing * 8,
+          y: g.y + (Math.random() - 0.5) * 12,
+          vx: -fighter.facing * (40 + Math.random() * 50),
+          vy: (Math.random() - 0.5) * 35,
+          rotation: Math.random() * Math.PI,
+          spin: 4,
+          size: 5 + Math.random() * 4,
+          color: Math.random() < 0.5 ? '#FF9500' : '#94a3b8',
+          shape: Math.random() < 0.5 ? 'dot' : 'dust',
+          elapsed: 0,
+          duration: 0.26,
+        });
+      } else if (eff === 'trickster') {
+        state.particles.push({
+          x: g.x,
+          y: g.y + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 60,
+          vy: -30 - Math.random() * 40,
+          rotation: Math.random() * Math.PI,
+          spin: 8,
+          size: 7,
+          color: Math.random() < 0.5 ? '#4ade80' : '#FFD700',
+          shape: Math.random() < 0.5 ? 'bill' : 'star',
+          elapsed: 0,
+          duration: 0.42,
+        });
+      }
+    }
+
+    if (fighter.punch.elapsed >= fighter.punch.duration) {
+      fighter.punch.active = false;
+      fighter.punchCooldownTimer = FIGHTER_CONSTANTS.punchCooldown;
+      if (fighter.specialActive) {
+        fighter.specialActive = false;
+        if (state.activeSpecialPlayerId === fighter.id) {
+          state.activeSpecialPlayerId = 0;
+        }
+      }
+    }
+  }
+
+  // Ação e movimento bloqueados durante o stun
+  if (fighter.stunTimer <= 0) {
+    let mx = input.moveX;
+    let my = input.moveY;
+    if (mx !== 0 && my !== 0) {
+      const invSqrt2 = Math.SQRT1_2;
+      mx *= invSqrt2;
+      my *= invSqrt2;
+    }
+
+    const speedFactor = fighter.specialActive ? 0.35 : fighter.punch.active ? 0.68 : 1.0;
+    fighter.x += mx * FIGHTER_CONSTANTS.moveSpeed * speedFactor * dt;
+    fighter.y += my * FIGHTER_CONSTANTS.moveSpeed * speedFactor * dt;
+
+    // Prioridade para disparo do Golpe Especial (respeitando a trava global)
+    if (
+      input.specialPressed &&
+      fighter.isSpecialReady &&
+      state.activeSpecialPlayerId === 0 &&
+      !fighter.specialActive
+    ) {
+      startSpecial(fighter, opponent, state);
+    } else if (input.punchPressed && !fighter.punch.active && fighter.punchCooldownTimer <= 0) {
+      startPunch(fighter, opponent, state);
+    }
+  }
+
+  // Aplica recuo (knockback) com decaimento exponencial
+  if (Math.abs(fighter.knockbackVx) > 1 || Math.abs(fighter.knockbackVy) > 1) {
+    fighter.x += fighter.knockbackVx * dt;
+    fighter.y += fighter.knockbackVy * dt;
+    const decay = Math.exp(-FIGHTER_CONSTANTS.knockbackDecay * dt);
+    fighter.knockbackVx *= decay;
+    fighter.knockbackVy *= decay;
+  } else {
+    fighter.knockbackVx = 0;
+    fighter.knockbackVy = 0;
+  }
+
+  clampFighterToRing(fighter);
+}
+
+function stepEffects(state: GameState, dt: number): void {
+  if (state.shakeTimer > 0) {
+    state.shakeTimer = Math.max(0, state.shakeTimer - dt);
+  }
+  if (state.specialBannerTimer > 0) {
+    state.specialBannerTimer = Math.max(0, state.specialBannerTimer - dt);
+    if (state.specialBannerTimer <= 0) {
+      state.specialBannerText = null;
+    }
+  }
+
+  for (let i = state.floatingEffects.length - 1; i >= 0; i--) {
+    const fx = state.floatingEffects[i];
+    fx.elapsed += dt;
+    fx.y += fx.vy * dt;
+    if (fx.elapsed >= fx.duration) {
+      state.floatingEffects.splice(i, 1);
+    }
+  }
+
+  for (let i = state.impactSparks.length - 1; i >= 0; i--) {
+    const sp = state.impactSparks[i];
+    sp.elapsed += dt;
+    if (sp.elapsed >= sp.duration) {
+      state.impactSparks.splice(i, 1);
+    }
+  }
+
+  const drag = Math.exp(-6.5 * dt);
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const p = state.particles[i];
+    p.elapsed += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= drag;
+    p.vy *= drag;
+    p.rotation += p.spin * dt;
+    if (p.elapsed >= p.duration) {
+      state.particles.splice(i, 1);
+    }
+  }
+}
+
+export function stepGame(
+  state: GameState,
+  inputs: [FighterInput, FighterInput],
+  dt: number
+): void {
+  state.events.length = 0;
+
+  if (state.status === 'paused') {
+    return;
+  }
+
+  stepEffects(state, dt);
+
+  if (state.status === 'ko' || state.status === 'timeup') {
+    if (state.matchEndDelay > 0) {
+      state.matchEndDelay = Math.max(0, state.matchEndDelay - dt);
+    }
+    return;
+  }
+
+  // Hit-stop dramático (~0.45s) ao anunciar Golpe Especial
+  if (state.specialFreezeTimer > 0) {
+    state.specialFreezeTimer = Math.max(0, state.specialFreezeTimer - dt);
+    return;
+  }
+
+  const [p1, p2] = state.fighters;
+
+  // 1. Atualiza movimento, inputs e timers
+  stepFighter(p1, p2, inputs[0], dt, state);
+  stepFighter(p2, p1, inputs[1], dt, state);
+
+  // 2. Evita que os corpos se atravessem
+  resolveBodyCollision(p1, p2);
+
+  // 3. Orientação automática horizontal
+  updateFacing(p1, p2);
+
+  // 4. Avaliação de colisões de socos (Golpe Especial é avaliado primeiro para garantir prioridade)
+  const [firstAtk, firstDef, secondAtk, secondDef] =
+    p2.specialActive && !p1.specialActive ? [p2, p1, p1, p2] : [p1, p2, p2, p1];
+
+  evaluatePunchHit(firstAtk, firstDef, state);
+  if (state.status === 'playing') {
+    evaluatePunchHit(secondAtk, secondDef, state);
+  }
+
+  // Atualiza estado visual sincronizável do efeito/projétil especial para LAN (60Hz)
+  const activeSpecialFighter = state.fighters.find((f) => f.specialActive) ?? null;
+  if (activeSpecialFighter) {
+    const geom = getFighterGeometry(activeSpecialFighter);
+    const activeArm =
+      activeSpecialFighter.punch.arm === 'top' ? geom.topArm : geom.bottomArm;
+    const ext = getPunchExtension(activeSpecialFighter.punch);
+    const spec = activeSpecialFighter.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+    const extraReach =
+      spec.effectType === 'fireball' ? 42 * ext : spec.effectType === 'holy_beam' ? 82 * ext : 0;
+
+    state.specialEffect = {
+      attackerId: activeSpecialFighter.id,
+      effectType: spec.effectType,
+      color: spec.color,
+      originX: activeArm.shoulder.x,
+      originY: activeArm.shoulder.y,
+      tipX: activeArm.glove.x + activeSpecialFighter.facing * extraReach,
+      tipY: activeArm.glove.y,
+      progress: Math.min(
+        1,
+        activeSpecialFighter.punch.elapsed / Math.max(0.01, activeSpecialFighter.punch.duration)
+      ),
+    };
+  } else {
+    state.specialEffect = null;
+  }
+
+  // 5. Cronômetro regressivo de 2:00
+  if (state.status === 'playing') {
+    state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+    if (state.timeRemaining <= 0) {
+      state.status = 'timeup';
+      state.matchEndDelay = 0.7;
+      if (p1.score > p2.score) {
+        state.winnerId = 1;
+        state.winReason = 'points';
+      } else if (p2.score > p1.score) {
+        state.winnerId = 2;
+        state.winReason = 'points';
+      } else {
+        state.winnerId = 0;
+        state.winReason = 'draw';
+      }
+      state.events.push({ type: 'timeup', winnerId: state.winnerId });
+    }
+  }
+}

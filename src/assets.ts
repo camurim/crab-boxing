@@ -1,0 +1,158 @@
+import type { FighterProfile } from './physics';
+
+export type AssetSlotName = 'headNormal' | 'headHit' | 'headSelect' | 'headHud' | 'armSprite';
+
+export interface AssetSlot {
+  loaded: boolean;
+  img: HTMLImageElement | null;
+}
+
+export interface FighterAssetSlots {
+  headNormal: AssetSlot;
+  headHit: AssetSlot;
+  headSelect: AssetSlot;
+  headHud: AssetSlot;
+  armSprite: AssetSlot;
+}
+
+export interface ResolvedHeadHit {
+  img: HTMLImageElement | null;
+  /** Verdadeiro quando headHit não existe e reutilizamos headNormal com efeito visual extra de tontura. */
+  isFallbackFromNormal: boolean;
+}
+
+function createEmptySlot(): AssetSlot {
+  return { loaded: false, img: null };
+}
+
+function normalizeAssetPath(path: string): string {
+  if (path.startsWith('./') || path.startsWith('/') || path.startsWith('http://') || path.startsWith('https://')) {
+    return path;
+  }
+  return `./${path}`;
+}
+
+export class AssetManager {
+  private readonly byFighterId = new Map<string, FighterAssetSlots>();
+
+  private loadSlot(slot: AssetSlot, path?: string): void {
+    if (!path || !path.trim()) {
+      slot.loaded = false;
+      slot.img = null;
+      return;
+    }
+
+    const img = new Image();
+    slot.img = img;
+    slot.loaded = false;
+
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        slot.loaded = true;
+      } else {
+        slot.loaded = false;
+      }
+    };
+
+    img.onerror = () => {
+      // Fallback silencioso: nunca trava o jogo se o PNG retornar 404 ou falhar
+      slot.loaded = false;
+    };
+
+    img.src = normalizeAssetPath(path.trim());
+  }
+
+  public preloadRoster(profiles: readonly FighterProfile[]): void {
+    for (const profile of profiles) {
+      if (this.byFighterId.has(profile.id)) {
+        continue;
+      }
+
+      const slots: FighterAssetSlots = {
+        headNormal: createEmptySlot(),
+        headHit: createEmptySlot(),
+        headSelect: createEmptySlot(),
+        headHud: createEmptySlot(),
+        armSprite: createEmptySlot(),
+      };
+
+      this.byFighterId.set(profile.id, slots);
+
+      this.loadSlot(slots.headNormal, profile.headNormal);
+      this.loadSlot(slots.headHit, profile.headHit);
+      this.loadSlot(slots.headSelect, profile.headSelect);
+      this.loadSlot(slots.headHud, profile.headHud);
+      this.loadSlot(slots.armSprite, profile.armSprite);
+    }
+  }
+
+  public getSlots(fighterId: string): FighterAssetSlots | undefined {
+    return this.byFighterId.get(fighterId);
+  }
+
+  public getHeadNormal(fighterId: string): HTMLImageElement | null {
+    const slot = this.byFighterId.get(fighterId)?.headNormal;
+    return slot && slot.loaded ? slot.img : null;
+  }
+
+  /**
+   * Fallback inteligente para headHit:
+   * 1. Usa headHit se carregado.
+   * 2. Reutiliza headNormal (marcando isFallbackFromNormal=true para o renderer aplicar efeito de tontura).
+   * 3. Caso contrário, retorna null para o desenho vetorial procedural.
+   */
+  public getHeadHit(fighterId: string): ResolvedHeadHit {
+    const slots = this.byFighterId.get(fighterId);
+    if (!slots) {
+      return { img: null, isFallbackFromNormal: false };
+    }
+    if (slots.headHit.loaded && slots.headHit.img) {
+      return { img: slots.headHit.img, isFallbackFromNormal: false };
+    }
+    if (slots.headNormal.loaded && slots.headNormal.img) {
+      return { img: slots.headNormal.img, isFallbackFromNormal: true };
+    }
+    return { img: null, isFallbackFromNormal: false };
+  }
+
+  /**
+   * Fallback inteligente para headSelect:
+   * 1. Usa headSelect se carregado.
+   * 2. Reutiliza headNormal redimensionado se carregado.
+   * 3. Caso contrário, retorna null para o placeholder vetorial.
+   */
+  public getHeadSelect(fighterId: string): HTMLImageElement | null {
+    const slots = this.byFighterId.get(fighterId);
+    if (!slots) return null;
+    if (slots.headSelect.loaded && slots.headSelect.img) {
+      return slots.headSelect.img;
+    }
+    if (slots.headNormal.loaded && slots.headNormal.img) {
+      return slots.headNormal.img;
+    }
+    return null;
+  }
+
+  /**
+   * Fallback inteligente para headHud:
+   * 1. Usa headHud se carregado.
+   * 2. Reutiliza headNormal redimensionado se carregado.
+   * 3. Caso contrário, retorna null para o placeholder vetorial.
+   */
+  public getHeadHud(fighterId: string): HTMLImageElement | null {
+    const slots = this.byFighterId.get(fighterId);
+    if (!slots) return null;
+    if (slots.headHud.loaded && slots.headHud.img) {
+      return slots.headHud.img;
+    }
+    if (slots.headNormal.loaded && slots.headNormal.img) {
+      return slots.headNormal.img;
+    }
+    return null;
+  }
+
+  public getArmSprite(fighterId: string): HTMLImageElement | null {
+    const slot = this.byFighterId.get(fighterId)?.armSprite;
+    return slot && slot.loaded ? slot.img : null;
+  }
+}
