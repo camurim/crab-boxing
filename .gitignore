@@ -22,5 +22,6 @@ Thumbs.db
 .idea/
 
 # Package files
+dist-release/
 *.zip
 *.tar.gz

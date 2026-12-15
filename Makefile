@@ -1,4 +1,4 @@
-.PHONY: install dev typecheck build-web build-go build build-all run preview install-linux uninstall-linux clean
+.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows run preview install-linux uninstall-linux clean
 
 install:
 	npm install
@@ -20,6 +20,15 @@ build: build-all
 build-all:
 	./scripts/build-all.sh
 
+package:
+	./scripts/package-releases.sh all
+
+package-linux:
+	./scripts/package-releases.sh linux
+
+package-windows:
+	./scripts/package-releases.sh windows
+
 run: build-all
 	./crab-boxing
 
@@ -33,4 +42,4 @@ preview:
 	npm run preview
 
 clean:
-	rm -rf web/dist crab-boxing crab-boxing.exe crab-boxing-*
+	rm -rf web/dist dist-release crab-boxing crab-boxing.exe crab-boxing-*

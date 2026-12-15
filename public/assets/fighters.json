@@ -151,6 +151,31 @@
     }
   },
   {
+    "id": "juju",
+    "name": "Juju",
+    "tagline": "Riqueza",
+    "headNormal": "heads/juju_topdown.png",
+    "headHit": "heads/juju_hit.png",
+    "headSelect": "heads/juju_select.png",
+    "headHud": "heads/juju_hud.png",
+    "visualStyle": {
+      "skinColor": "#f0be97",
+      "hairColor": "#7a5a3a",
+      "headPlaceholder": "classic",
+      "armType": "sleeve",
+      "armColor": "#f8fafc",
+      "gloveColor": "#ec4899",
+      "wristbandColor": "#ffd700",
+      "armScale": 0.85
+    },
+    "special": {
+      "name": "Soco da Riqueza",
+      "effectType": "coin_shower",
+      "color": "#FFD700",
+      "damagePoints": 9
+    }
+  },
+  {
     "id": "sparring",
     "name": "Sparring",
     "tagline": "Genérico",

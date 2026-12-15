@@ -1357,6 +1357,53 @@ function drawSpecialAuraEffect(
       break;
     }
 
+    case 'coin_shower': {
+      // Juju: aura real dourada e brilhante com cintilações de riqueza ao redor do lutador e da luva
+      const auraGrad = ctx.createRadialGradient(
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS * 0.5,
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS + 26 + ext * 14
+      );
+      auraGrad.addColorStop(0, 'rgba(255, 215, 0, 0.32)');
+      auraGrad.addColorStop(0.65, 'rgba(236, 72, 153, 0.18)');
+      auraGrad.addColorStop(1, 'rgba(255, 215, 0, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 26 + ext * 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Anel dourado pulsante
+      ctx.strokeStyle = '#FFD700';
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 12 + ext * 10, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Brilho estelar na ponta da luva atacante
+      if (ext > 0.12) {
+        const sparkR = 14 + ext * 10;
+        ctx.fillStyle = '#fef08a';
+        ctx.globalAlpha = 0.75;
+        ctx.beginPath();
+        ctx.arc(glovePos.x, glovePos.y, sparkR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(glovePos.x - sparkR, glovePos.y);
+        ctx.lineTo(glovePos.x + sparkR, glovePos.y);
+        ctx.moveTo(glovePos.x, glovePos.y - sparkR);
+        ctx.lineTo(glovePos.x, glovePos.y + sparkR);
+        ctx.stroke();
+      }
+      break;
+    }
+
     case 'trickster':
     default: {
       // Bigode / clássico: aura dourada malandra pulsante
@@ -1566,6 +1613,38 @@ function drawEffects(ctx: CanvasRenderingContext2D, state: GameState): void {
       ctx.textBaseline = 'middle';
       ctx.font = `900 ${Math.max(7, Math.round(bh * 0.8))}px monospace`;
       ctx.fillText('$', 0, 0.5);
+    } else if (p.shape === 'coin') {
+      // Moeda dourada giratória 3D (Juju - Soco da Riqueza)
+      ctx.translate(p.x, p.y);
+      const radius = Math.max(3, p.size * scale);
+      const spinX = Math.max(0.24, Math.abs(Math.cos(p.rotation)));
+
+      // Borda externa dourada escura + corpo dourado brilhante
+      ctx.fillStyle = p.color;
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius * spinX, radius, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Aro interno luminoso da moeda
+      if (spinX > 0.42) {
+        ctx.strokeStyle = '#fef9c3';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radius * 0.68 * spinX, radius * 0.68, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Símbolo "$" central quando a moeda está de frente
+        if (spinX > 0.62) {
+          ctx.fillStyle = '#92400e';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = `900 ${Math.max(7, Math.round(radius * 1.15))}px monospace`;
+          ctx.fillText('$', 0, 0.5);
+        }
+      }
     } else if (p.shape === 'dust') {
       // Nuvenzinha de poeira (fuga do Murim / fumaça do Momó)
       ctx.globalAlpha = alpha * 0.65;

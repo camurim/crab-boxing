@@ -190,6 +190,16 @@ export class ArcadeAudio {
         this.filteredNoise(ctx, now + 0.04, 0.22, 'highpass', 1100, 1.0, 0.16);
         break;
       }
+      case 'coin_shower': {
+        // Cascata brilhante de moedas douradas ("bling-bling-bling!")
+        const chimes = [987.77, 1318.51, 1567.98, 2093.0, 2637.02];
+        for (let i = 0; i < chimes.length; i++) {
+          const t = now + i * 0.055;
+          this.tone(ctx, t, chimes[i], chimes[i] * 1.03, 0.14, 'sine', 0.12);
+          this.tone(ctx, t + 0.015, chimes[i] * 1.5, chimes[i] * 1.52, 0.09, 'triangle', 0.06);
+        }
+        break;
+      }
       case 'holy_beam': {
         // Acorde angelical celestial (C5 + E5 + G5 + B5 + C6)
         const chord = [523.25, 659.25, 783.99, 987.77, 1046.5];

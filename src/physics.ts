@@ -62,6 +62,7 @@ export type SpecialEffectType =
   | 'fireball'
   | 'dash_retreat'
   | 'holy_beam'
+  | 'coin_shower'
   | 'classic_burst';
 
 export interface SpecialConfig {
@@ -255,6 +256,31 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     },
   },
   {
+    id: 'juju',
+    name: 'Juju',
+    tagline: 'Riqueza',
+    headNormal: 'heads/juju_topdown.png',
+    headHit: 'heads/juju_hit.png',
+    headSelect: 'heads/juju_select.png',
+    headHud: 'heads/juju_hud.png',
+    visualStyle: {
+      skinColor: '#f0be97',
+      hairColor: '#7a5a3a',
+      headPlaceholder: 'classic',
+      armType: 'sleeve',
+      armColor: '#f8fafc',
+      gloveColor: '#ec4899',
+      wristbandColor: '#ffd700',
+      armScale: 0.85,
+    },
+    special: {
+      name: 'Soco da Riqueza',
+      effectType: 'coin_shower',
+      color: '#FFD700',
+      damagePoints: 9,
+    },
+  },
+  {
     id: 'sparring',
     name: 'Sparring',
     tagline: 'Genérico',
@@ -364,7 +390,7 @@ export interface ImpactParticle {
   spin: number;
   size: number;
   color: string;
-  shape: 'star' | 'dot' | 'bill' | 'dust';
+  shape: 'star' | 'dot' | 'bill' | 'dust' | 'coin';
   elapsed: number;
   duration: number;
 }
@@ -769,6 +795,28 @@ function spawnSpecialParticles(
   effectType: SpecialEffectType,
   color: string
 ): void {
+  if (effectType === 'coin_shower') {
+    // Chuva generosa de moedas douradas saltando ao redor do golpe (Juju - Soco da Riqueza)
+    for (let i = 0; i < 20; i++) {
+      const angle = (Math.random() - 0.5) * Math.PI * 1.7 + (dirX > 0 ? 0 : Math.PI);
+      const speed = 110 + Math.random() * 220;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 45,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 10),
+        size: 6.5 + Math.random() * 3,
+        color: i % 4 === 0 ? '#fef08a' : '#FFD700',
+        shape: 'coin',
+        elapsed: 0,
+        duration: 0.55 + Math.random() * 0.3,
+      });
+    }
+    return;
+  }
+
   if (effectType === 'trickster') {
     // Notas de dinheiro + estrelas douradas
     for (let i = 0; i < 14; i++) {
@@ -890,6 +938,18 @@ function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): v
     effectType: special.effectType,
     color: special.color,
   });
+
+  // Juju ("coin_shower"): já jorra moedas douradas no instante em que desfere o Soco da Riqueza
+  if (special.effectType === 'coin_shower') {
+    spawnSpecialParticles(
+      state,
+      attacker.x + attacker.facing * 26,
+      attacker.y,
+      attacker.facing,
+      'coin_shower',
+      special.color
+    );
+  }
 }
 
 function startPunch(attacker: Fighter, defender: Fighter, state: GameState): void {
@@ -1238,6 +1298,26 @@ function stepFighter(
           elapsed: 0,
           duration: 0.42,
         });
+      } else if (eff === 'coin_shower') {
+        // Moedas douradas saltando continuamente da luva durante o Soco da Riqueza
+        for (let c = 0; c < 2; c++) {
+          const spread = (Math.random() - 0.5) * 1.4;
+          const baseAngle = (fighter.facing > 0 ? 0 : Math.PI) + spread;
+          const speed = 95 + Math.random() * 145;
+          state.particles.push({
+            x: g.x + (Math.random() - 0.5) * 8,
+            y: g.y + (Math.random() - 0.5) * 10,
+            vx: Math.cos(baseAngle) * speed,
+            vy: Math.sin(baseAngle) * speed - 35,
+            rotation: Math.random() * Math.PI * 2,
+            spin: (Math.random() < 0.5 ? -1 : 1) * (11 + Math.random() * 9),
+            size: 6 + Math.random() * 2.6,
+            color: Math.random() < 0.25 ? '#fef08a' : '#FFD700',
+            shape: 'coin',
+            elapsed: 0,
+            duration: 0.52 + Math.random() * 0.22,
+          });
+        }
       }
     }
 

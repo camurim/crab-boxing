@@ -150,6 +150,25 @@ GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o crab-boxing-macos-amd64 .
 
 Flags úteis ao executar o binário: `-port 8080` (alterar porta), `-server` (rodar apenas o servidor LAN sem janela) e `-debug` (habilitar DevTools).
 
+## Empacotamento de Releases (Linux `.tar.gz` e Windows `.zip`)
+
+Para gerar pacotes prontos para distribuição em `dist-release/` (com executável, ícones e scripts de instalação incluídos):
+
+```bash
+# Gera ambos: crab-boxing-linux-amd64.tar.gz e crab-boxing-windows-amd64.zip
+make package
+
+# Ou individualmente:
+make package-linux
+make package-windows
+```
+
+No Windows (PowerShell):
+
+```powershell
+.\scripts\package-releases.ps1 -Target all
+```
+
 ## Instalação no Sistema (Ícone + Atalho no Menu)
 
 Não requer `sudo` nem privilégios de Administrador:
