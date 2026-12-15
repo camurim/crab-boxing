@@ -4140,21 +4140,37 @@ export function renderPostFightScreen(
   ctx.fill();
   ctx.stroke();
 
-  // Placar central
-  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#38bdf8';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${postFight.p1.name.toUpperCase()} (${postFight.p1.playerLabel})`, WORLD_WIDTH / 2 - 68, statY + 28);
-
+  // Placar central (calcula largura real do placar para evitar sobreposição com os nomes)
+  const scoreText = `${postFight.p1.score}  ×  ${postFight.p2.score}`;
   ctx.textAlign = 'center';
   ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#ffd166';
-  ctx.fillText(`${postFight.p1.score}  ×  ${postFight.p2.score}`, WORLD_WIDTH / 2, statY + 28);
+  const scoreHalfW = Math.ceil(ctx.measureText(scoreText).width / 2);
+  const nameGap = 28;
+  const p1NameX = WORLD_WIDTH / 2 - scoreHalfW - nameGap;
+  const p2NameX = WORLD_WIDTH / 2 + scoreHalfW + nameGap;
+  const maxSideNameW = Math.max(80, p1NameX - (statX + 20));
 
-  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(scoreText, WORLD_WIDTH / 2, statY + 28);
+
+  ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.textAlign = 'right';
+  ctx.fillText(
+    `${postFight.p1.name.toUpperCase()} (${postFight.p1.playerLabel})`,
+    p1NameX,
+    statY + 28,
+    maxSideNameW
+  );
+
   ctx.fillStyle = '#fb923c';
   ctx.textAlign = 'left';
-  ctx.fillText(`(${postFight.p2.playerLabel}) ${postFight.p2.name.toUpperCase()}`, WORLD_WIDTH / 2 + 68, statY + 28);
+  ctx.fillText(
+    `(${postFight.p2.playerLabel}) ${postFight.p2.name.toUpperCase()}`,
+    p2NameX,
+    statY + 28,
+    maxSideNameW
+  );
 
   // Divisória
   ctx.strokeStyle = 'rgba(51, 65, 85, 0.8)';
