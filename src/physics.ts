@@ -96,10 +96,19 @@ export interface VisualStyle {
   armScale: number;
 }
 
+export interface MapCoords {
+  /** Posição horizontal normalizada (0.0 a 1.0) sobre a imagem world_map.jpeg */
+  x: number;
+  /** Posição vertical normalizada (0.0 a 1.0) sobre a imagem world_map.jpeg */
+  y: number;
+}
+
 export interface FighterProfile {
   id: string;
   name: string;
   tagline?: string;
+  countryName?: string;
+  mapCoords?: MapCoords;
   headNormal?: string;
   headHit?: string;
   headSelect?: string;
@@ -124,6 +133,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'bigode',
     name: 'Bigode',
     tagline: 'Clássico',
+    countryName: 'Bigodestão',
+    mapCoords: { x: 0.18, y: 0.34 },
     headNormal: 'heads/bigode_topdown.png',
     headHit: 'heads/bigode_hit.png',
     headSelect: 'heads/bigode_select.png',
@@ -156,6 +167,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'tete',
     name: 'Teté',
     tagline: 'Marombado',
+    countryName: 'Bombalândia',
+    mapCoords: { x: 0.39, y: 0.49 },
     headNormal: 'heads/tete_topdown.png',
     headHit: 'heads/tete_hit.png',
     headSelect: 'heads/tete_select.png',
@@ -189,6 +202,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'momo',
     name: 'Momó',
     tagline: 'Peludo',
+    countryName: 'Deserto do Mormaço',
+    mapCoords: { x: 0.79, y: 0.34 },
     headNormal: 'heads/momo_topdown.png',
     headHit: 'heads/momo_hit.png',
     headSelect: 'heads/momo_select.png',
@@ -221,6 +236,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'nando',
     name: 'Nando',
     tagline: 'Chefe',
+    countryName: 'Holly Land',
+    mapCoords: { x: 0.58, y: 0.36 },
     headNormal: 'heads/nando_topdown.png',
     headHit: 'heads/nando_hit.png',
     headSelect: 'heads/nando_select.png',
@@ -253,6 +270,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'murim',
     name: 'Murim',
     tagline: 'Monstro',
+    countryName: 'Marapongalândia',
+    mapCoords: { x: 0.2, y: 0.72 },
     headNormal: 'heads/murim_topdown.png',
     headHit: 'heads/murim_hit.png',
     headSelect: 'heads/murim_select.png',
@@ -285,6 +304,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'papai',
     name: 'Papai',
     tagline: 'Gambiarra',
+    countryName: 'Condado da Caucaia',
+    mapCoords: { x: 0.56, y: 0.68 },
     headNormal: 'heads/papai_topdown.png',
     headHit: 'heads/papai_hit.png',
     headSelect: 'heads/papai_select.png',
@@ -317,6 +338,8 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'juju',
     name: 'Juju',
     tagline: 'Riqueza',
+    countryName: 'Ducado Chique',
+    mapCoords: { x: 0.8, y: 0.62 },
     headNormal: 'heads/juju_topdown.png',
     headHit: 'heads/juju_hit.png',
     headSelect: 'heads/juju_select.png',
@@ -405,6 +428,7 @@ export interface FighterMatchStats {
 }
 
 export type PostFightMode =
+  | 'story'
   | 'local'
   | 'lan_host'
   | 'lan_client'

@@ -17,6 +17,14 @@ import {
   type VisualStyle,
 } from './physics';
 import {
+  getCurrentStoryOpponent,
+  getStoryRank,
+  getStoryStageDifficulty,
+  type StoryContinueState,
+  type StoryMapTransitionState,
+  type StoryState,
+} from './story';
+import {
   countFighterDuplicates,
   findMatchById,
   getByeCountForPlayers,
@@ -26,8 +34,8 @@ import {
   type TournamentState,
 } from './tournament';
 
-export type GameMode = '1p_cpu' | '2p_local' | 'lan_host' | 'lan_client';
-export type MenuItemId = '1p_cpu' | '2p_local' | 'lan' | 'tournament';
+export type GameMode = 'story' | '1p_cpu' | '2p_local' | 'lan_host' | 'lan_client';
+export type MenuItemId = 'story' | '1p_cpu' | '2p_local' | 'lan' | 'tournament';
 
 export interface RenderOptions {
   muted: boolean;
@@ -2007,18 +2015,22 @@ function drawPreviewPanel(
     playerId === 1
       ? mode === 'lan_host' || mode === 'lan_client'
         ? 'P1 · HOST'
-        : 'PLAYER 1'
-      : mode === '1p_cpu'
-        ? `CPU · ${
-            difficulty === 'profissional'
-              ? 'PRO'
-              : difficulty === 'amador'
-                ? 'AMADOR'
-                : 'INICIANTE'
-          }`
-        : mode === 'lan_host' || mode === 'lan_client'
-          ? 'P2 · CLIENTE'
-          : 'PLAYER 2';
+        : mode === 'story'
+          ? 'SEU LUTADOR (P1)'
+          : 'PLAYER 1'
+      : mode === 'story'
+        ? 'TURNÊ MUNDIAL · CPU'
+        : mode === '1p_cpu'
+          ? `CPU · ${
+              difficulty === 'profissional'
+                ? 'PRO'
+                : difficulty === 'amador'
+                  ? 'AMADOR'
+                  : 'INICIANTE'
+            }`
+          : mode === 'lan_host' || mode === 'lan_client'
+            ? 'P2 · CLIENTE'
+            : 'PLAYER 2';
   ctx.fillText(headerLabel, x + 18, y + 24);
 
   ctx.textAlign = 'right';
@@ -2200,13 +2212,15 @@ export function renderSelectScreen(
   ctx.fillText('CRAB BOXING', WORLD_WIDTH / 2, 26);
 
   const modeLabel =
-    selectState.mode === '1p_cpu'
-      ? `1P VS CPU (${selectState.difficulty.toUpperCase()})`
-      : selectState.mode === 'lan_host'
-        ? 'MULTIPLAYER LAN · HOST (P1)'
-        : selectState.mode === 'lan_client'
-          ? 'MULTIPLAYER LAN · CLIENTE (P2)'
-          : '2P LOCAL';
+    selectState.mode === 'story'
+      ? 'MODO HISTÓRIA · WORLD WARRIOR'
+      : selectState.mode === '1p_cpu'
+        ? `1P VS CPU (${selectState.difficulty.toUpperCase()})`
+        : selectState.mode === 'lan_host'
+          ? 'MULTIPLAYER LAN · HOST (P1)'
+          : selectState.mode === 'lan_client'
+            ? 'MULTIPLAYER LAN · CLIENTE (P2)'
+            : '2P LOCAL';
   ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.fillStyle = '#94a3b8';
   ctx.fillText(
@@ -2225,11 +2239,13 @@ export function renderSelectScreen(
 
   const p1Active = selectState.mode === 'lan_client' ? false : !selectState.p1Ready;
   const p2Active =
-    selectState.mode === '1p_cpu'
-      ? selectState.p1Ready && !selectState.p2Ready
-      : selectState.mode === 'lan_host'
-        ? false
-        : !selectState.p2Ready;
+    selectState.mode === 'story'
+      ? false
+      : selectState.mode === '1p_cpu'
+        ? selectState.p1Ready && !selectState.p2Ready
+        : selectState.mode === 'lan_host'
+          ? false
+          : !selectState.p2Ready;
 
   const panelY = 66;
   const panelW = 340;
@@ -2362,6 +2378,11 @@ interface MenuOptionDef {
 
 const MENU_OPTIONS: readonly MenuOptionDef[] = [
   {
+    id: 'story',
+    label: 'Modo História',
+    subtitle: 'Turnê mundial pelos 6 países até o Chefe Final',
+  },
+  {
     id: '1p_cpu',
     label: '1P vs CPU',
     subtitle: 'Enfrente a IA clássica de ringue',
@@ -2450,14 +2471,14 @@ export function renderMainMenu(
 
   const btnW = 376;
   const btnX = (WORLD_WIDTH - btnW) / 2;
-  let currentY = 132;
+  let currentY = 122;
 
   for (let i = 0; i < MENU_OPTIONS.length; i++) {
     const item = MENU_OPTIONS[i];
     const selected = i === menuState.selectedIndex;
     const isCpuItem = item.id === '1p_cpu';
     const isTournamentItem = item.id === 'tournament';
-    const btnH = isCpuItem || isTournamentItem ? 90 : 62;
+    const btnH = isCpuItem || isTournamentItem ? 78 : 54;
 
     ctx.save();
     ctx.fillStyle = selected ? '#1a293c' : '#111924';
@@ -2470,23 +2491,23 @@ export function renderMainMenu(
 
     if (selected) {
       const pulse = Math.sin(menuState.animTime * 8) * 3;
-      ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '900 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = '#ffd166';
       ctx.textAlign = 'left';
-      ctx.fillText('▶', btnX + 14 + pulse, currentY + 23);
+      ctx.fillText('▶', btnX + 14 + pulse, currentY + 20);
     }
 
     ctx.textAlign = 'center';
-    ctx.font = '800 19px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = selected ? '#ffffff' : '#d6e1ee';
-    ctx.fillText(item.label, WORLD_WIDTH / 2, currentY + 22);
+    ctx.fillText(item.label, WORLD_WIDTH / 2, currentY + 19);
 
-    ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#8fa1b8';
-    ctx.fillText(item.subtitle, WORLD_WIDTH / 2, currentY + 43);
+    ctx.fillText(item.subtitle, WORLD_WIDTH / 2, currentY + 38);
 
     if (isCpuItem) {
-      const diffY = currentY + 69;
+      const diffY = currentY + 60;
       const diffLabel =
         menuState.difficulty === 'profissional'
           ? 'PROFISSIONAL'
@@ -2502,22 +2523,22 @@ export function renderMainMenu(
 
       ctx.fillStyle = '#0d1520';
       ctx.beginPath();
-      ctx.roundRect(btnX + 30, diffY - 12, btnW - 60, 24, 6);
+      ctx.roundRect(btnX + 30, diffY - 11, btnW - 60, 22, 6);
       ctx.fill();
 
-      ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = selected ? diffColor : '#64748b';
       ctx.fillText(`◀  DIFICULDADE: ${diffLabel}  ▶`, WORLD_WIDTH / 2, diffY);
     }
 
     if (isTournamentItem) {
-      const subY = currentY + 69;
+      const subY = currentY + 60;
       ctx.fillStyle = '#0d1520';
       ctx.beginPath();
-      ctx.roundRect(btnX + 22, subY - 12, btnW - 44, 24, 6);
+      ctx.roundRect(btnX + 22, subY - 11, btnW - 44, 22, 6);
       ctx.fill();
 
-      ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = selected ? '#4ade80' : '#64748b';
       ctx.fillText(
         `◀  ${TOURNAMENT_SUBMODE_LABELS[menuState.tournamentSubmode]}  ▶`,
@@ -2527,7 +2548,7 @@ export function renderMainMenu(
     }
 
     ctx.restore();
-    currentY += btnH + 11;
+    currentY += btnH + 8;
   }
 
   if (menuState.noticeText && menuState.noticeTimer > 0) {
@@ -4268,11 +4289,17 @@ export function renderPostFightScreen(
     );
   } else {
     const buttons =
-      postFight.mode === 'lan_host'
-        ? ['REVANCHE', 'VOLTAR À SELEÇÃO', 'MENU PRINCIPAL']
-        : ['REVANCHE', 'TROCAR LUTADORES', 'MENU PRINCIPAL'];
+      postFight.mode === 'story'
+        ? postFight.winnerId === 1
+          ? postFight.isGrandFinal
+            ? ['FINAL DO CAMPEÃO (ENTER)', 'MENU PRINCIPAL']
+            : ['PRÓXIMO PAÍS (ENTER)', 'MENU PRINCIPAL']
+          : ['CONTINUE? (ENTER)', 'MENU PRINCIPAL']
+        : postFight.mode === 'lan_host'
+          ? ['REVANCHE', 'VOLTAR À SELEÇÃO', 'MENU PRINCIPAL']
+          : ['REVANCHE', 'TROCAR LUTADORES', 'MENU PRINCIPAL'];
 
-    const btnW = 226;
+    const btnW = buttons.length === 2 ? 290 : 226;
     const btnH = 42;
     const gap = 18;
     const totalW = buttons.length * btnW + (buttons.length - 1) * gap;
@@ -4303,6 +4330,1136 @@ export function renderPostFightScreen(
       WORLD_WIDTH / 2,
       528
     );
+  }
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO HISTÓRIA — TRANSIÇÃO CINEMATOGRÁFICA NO MAPA-MÚNDI (WORLD WARRIOR)
+// ============================================================================
+function drawFallbackVectorWorldMap(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  story: StoryState
+): void {
+  ctx.save();
+  const ocean = ctx.createLinearGradient(x, y, x, y + h);
+  ocean.addColorStop(0, '#0c3b66');
+  ocean.addColorStop(0.5, '#0e4c80');
+  ocean.addColorStop(1, '#082c4d');
+  ctx.fillStyle = ocean;
+  ctx.fillRect(x, y, w, h);
+
+  // Grade náutica de latitude / longitude
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.12)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 8; i++) {
+    const gx = x + (w * i) / 8;
+    ctx.beginPath();
+    ctx.moveTo(gx, y);
+    ctx.lineTo(gx, y + h);
+    ctx.stroke();
+  }
+  for (let j = 1; j < 5; j++) {
+    const gy = y + (h * j) / 5;
+    ctx.beginPath();
+    ctx.moveTo(x, gy);
+    ctx.lineTo(x + w, gy);
+    ctx.stroke();
+  }
+
+  // Ilhas estilizadas em torno das coordenadas cadastradas
+  const drawIsland = (cx: number, cy: number, color: string): void => {
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 46, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 38, 22, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  drawIsland(
+    x + story.playerOriginCoords.x * w,
+    y + story.playerOriginCoords.y * h,
+    '#22c55e'
+  );
+  for (const opp of story.opponents) {
+    drawIsland(
+      x + opp.mapCoords.x * w,
+      y + opp.mapCoords.y * h,
+      opp.isFinalBoss ? '#b45309' : '#16a34a'
+    );
+  }
+  ctx.restore();
+}
+
+function drawArcadeAirplane(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  altitude: number,
+  animTime: number
+): void {
+  const scale = 1 + altitude * 0.24;
+  const shadowOffset = 6 + altitude * 14;
+
+  // Sombra projetada no mapa
+  ctx.save();
+  ctx.translate(x + shadowOffset, y + shadowOffset);
+  ctx.rotate(angle);
+  ctx.scale(scale * 0.92, scale * 0.92);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 16, 4.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(-3, -17, 7, 34, 3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(-15, -7, 4, 14, 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Corpo do aviãozinho monomotor visto de cima (apontando para +X)
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+
+  // Asas principais
+  ctx.fillStyle = '#ef4444';
+  ctx.strokeStyle = '#1e1b18';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(-4, -18, 8.5, 36, 3.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Faixas amarelas nas pontas das asas
+  ctx.fillStyle = '#ffd166';
+  ctx.fillRect(-2.5, -16, 5.5, 3.5);
+  ctx.fillRect(-2.5, 12.5, 5.5, 3.5);
+
+  // Estabilizador traseiro (cauda)
+  ctx.fillStyle = '#dc2626';
+  ctx.beginPath();
+  ctx.roundRect(-16, -7.5, 5, 15, 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Fuselagem central
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 16.5, 4.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Nariz vermelho + faixa central
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.ellipse(10.5, 0, 6.2, 3.8, 0, -Math.PI / 2, Math.PI / 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd166';
+  ctx.fillRect(-10, -1.3, 18, 2.6);
+
+  // Cabine (cockpit)
+  ctx.fillStyle = '#38bdf8';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.ellipse(2, 0, 4.2, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Hélice girando no nariz
+  const propHalfSpan = 4 + Math.abs(Math.sin(animTime * 58)) * 7.5;
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(17.5, -propHalfSpan);
+  ctx.lineTo(17.5, propHalfSpan);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.arc(17, 0, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export interface StoryWorldMapRect {
+  frameX: number;
+  frameY: number;
+  frameW: number;
+  frameH: number;
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  drawX: number;
+  drawY: number;
+  drawW: number;
+  drawH: number;
+}
+
+/**
+ * Calcula a geometria exata da imagem world_map.jpeg dentro do Canvas do Modo História.
+ * Compartilhada entre a renderização e a calibração de coordenadas por clique do mouse.
+ */
+export function getStoryWorldMapRect(assets: AssetManager): StoryWorldMapRect {
+  const topBarH = 56;
+  const frameX = 18;
+  const frameY = topBarH + 10;
+  const frameW = WORLD_WIDTH - 36;
+  const frameH = WORLD_HEIGHT - frameY - 34;
+
+  const innerPad = 5;
+  const boxX = frameX + innerPad;
+  const boxY = frameY + innerPad;
+  const boxW = frameW - innerPad * 2;
+  const boxH = frameH - innerPad * 2;
+
+  const worldMapImg = assets.getWorldMap();
+  let drawX = boxX;
+  let drawY = boxY;
+  let drawW = boxW;
+  let drawH = boxH;
+
+  if (worldMapImg && worldMapImg.naturalWidth > 0 && worldMapImg.naturalHeight > 0) {
+    const imgRatio = worldMapImg.naturalWidth / worldMapImg.naturalHeight;
+    const boxRatio = boxW / boxH;
+    if (imgRatio > boxRatio) {
+      drawW = boxW;
+      drawH = boxW / imgRatio;
+      drawX = boxX;
+      drawY = boxY + (boxH - drawH) / 2;
+    } else {
+      drawH = boxH;
+      drawW = boxH * imgRatio;
+      drawX = boxX + (boxW - drawW) / 2;
+      drawY = boxY;
+    }
+  }
+
+  return { frameX, frameY, frameW, frameH, boxX, boxY, boxW, boxH, drawX, drawY, drawW, drawH };
+}
+
+export function renderStoryWorldMap(
+  ctx: CanvasRenderingContext2D,
+  story: StoryState,
+  transition: StoryMapTransitionState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const currentOpp = getCurrentStoryOpponent(story);
+  const stageNumber = currentOpp ? currentOpp.stageNumber : story.opponents.length;
+  const totalStages = Math.max(1, story.opponents.length);
+  const stageDiff = getStoryStageDifficulty(stageNumber, totalStages);
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Fundo arcade escuro
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#070d16');
+  bg.addColorStop(1, '#101b2b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // 1. Barra superior arcade
+  const topBarH = 56;
+  const topGrad = ctx.createLinearGradient(0, 0, 0, topBarH);
+  topGrad.addColorStop(0, '#132033');
+  topGrad.addColorStop(1, '#0b1422');
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, WORLD_WIDTH, topBarH);
+
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, topBarH);
+  ctx.lineTo(WORLD_WIDTH, topBarH);
+  ctx.stroke();
+
+  // Retrato headHud do jogador na esquerda da barra superior
+  const playerHudImg = assets.getHeadHud(story.playerFighter.id);
+  drawCircularPortrait(
+    ctx,
+    34,
+    topBarH / 2,
+    19,
+    playerHudImg,
+    story.playerFighter,
+    1,
+    '#38bdf8'
+  );
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(story.playerFighter.name.toUpperCase(), 62, 20, 140);
+
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(`SCORE ${story.totalScore} · ${story.kos} KO`, 62, 38, 150);
+
+  // Título central "MODO HISTÓRIA - LUTA X DE Y"
+  ctx.textAlign = 'center';
+  ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`MODO HISTÓRIA - LUTA ${stageNumber} DE ${totalStages}`, WORLD_WIDTH / 2, 20);
+
+  ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = currentOpp?.isFinalBoss ? '#ff6b4a' : '#7dd3fc';
+  ctx.fillText(stageDiff.title, WORLD_WIDTH / 2, 40);
+
+  // Status de som na direita
+  ctx.textAlign = 'right';
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#f87171' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 16, 20);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(`CONTINUES: ${story.continuesUsed}`, WORLD_WIDTH - 16, 38);
+
+  // 2. Moldura e viewport proporcional do Mapa-Múndi (world_map.jpeg)
+  const { frameX, frameY, frameW, frameH, boxX, boxY, boxW, boxH, drawX, drawY, drawW, drawH } =
+    getStoryWorldMapRect(assets);
+  const worldMapImg = assets.getWorldMap();
+
+  ctx.fillStyle = '#091524';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(frameX, frameY, frameW, frameH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 7);
+  ctx.clip();
+
+  if (worldMapImg) {
+    ctx.drawImage(worldMapImg, drawX, drawY, drawW, drawH);
+    // Vinheta leve para destacar marcadores e rota arcade
+    const vignette = ctx.createRadialGradient(
+      drawX + drawW / 2,
+      drawY + drawH / 2,
+      drawW * 0.25,
+      drawX + drawW / 2,
+      drawY + drawH / 2,
+      drawW * 0.65
+    );
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(1, 'rgba(5, 10, 20, 0.32)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+  } else {
+    drawFallbackVectorWorldMap(ctx, drawX, drawY, drawW, drawH, story);
+  }
+
+  const toPixel = (coords: { x: number; y: number }): { x: number; y: number } => ({
+    x: drawX + coords.x * drawW,
+    y: drawY + coords.y * drawH,
+  });
+
+  // Marcador discreto do país natal do jogador
+  const originPx = toPixel(story.playerOriginCoords);
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(originPx.x, originPx.y, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = '900 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('★', originPx.x, originPx.y + 0.5);
+  ctx.restore();
+
+  // 3. Marcadores dos países (derrotados, futuros e destino atual)
+  for (const opp of story.opponents) {
+    const pos = toPixel(opp.mapCoords);
+
+    if (opp.status === 'defeated') {
+      // País já vencido: marcador escuro com "X" vermelho
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pos.x - 6, pos.y - 6);
+      ctx.lineTo(pos.x + 6, pos.y + 6);
+      ctx.moveTo(pos.x + 6, pos.y - 6);
+      ctx.lineTo(pos.x - 6, pos.y + 6);
+      ctx.stroke();
+      ctx.restore();
+    } else if (opp.status === 'pending') {
+      // País futuro: marcador discreto estilo alfinete
+      ctx.save();
+      ctx.fillStyle = opp.isFinalBoss ? 'rgba(127, 29, 29, 0.85)' : 'rgba(15, 23, 42, 0.78)';
+      ctx.strokeStyle = opp.isFinalBoss ? '#f59e0b' : '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, opp.isFinalBoss ? 9.5 : 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = opp.isFinalBoss ? '#ffd166' : '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // País atual (próximo destino): marcador pulsante dourado/vermelho + mini-ícone headHud + placa
+  if (currentOpp) {
+    const destPx = toPixel(currentOpp.mapCoords);
+    const pulse = (Math.sin(story.animTime * 7) + 1) * 0.5;
+
+    // Anéis pulsantes de radar
+    const ringRadius = 21 + pulse * 11;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 209, 102, ${0.85 - pulse * 0.55})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(destPx.x, destPx.y, ringRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(239, 68, 68, ${0.75 - pulse * 0.45})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(destPx.x, destPx.y, ringRadius + 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Efeito de impacto/pouso ao chegar
+    if (transition.landingFlash > 0) {
+      const impactR = 20 + (1 - transition.landingFlash) * 42;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${transition.landingFlash})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(destPx.x, destPx.y, impactR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Mini-retrato headHud do oponente dentro do marcador
+    const oppHudImg = assets.getHeadHud(currentOpp.fighter.id);
+    drawCircularPortrait(
+      ctx,
+      destPx.x,
+      destPx.y,
+      18,
+      oppHudImg,
+      currentOpp.fighter,
+      -1,
+      pulse > 0.5 ? '#ffd166' : '#ef4444'
+    );
+
+    // Placa estilo arcade com o nome do país
+    const plaqueText = currentOpp.countryName.toUpperCase();
+    ctx.font = '900 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const textW = ctx.measureText(plaqueText).width;
+    const plaqueW = Math.min(200, Math.max(96, textW + 18));
+    const plaqueH = 20;
+    const plaqueX = Math.max(
+      boxX + 8,
+      Math.min(boxX + boxW - plaqueW - 8, destPx.x - plaqueW / 2)
+    );
+    const placeAbove = destPx.y + 44 > boxY + boxH - 10;
+    const plaqueY = placeAbove ? destPx.y - 42 : destPx.y + 23;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = currentOpp.isFinalBoss ? '#ef4444' : '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(plaqueX, plaqueY, plaqueW, plaqueH, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffd166';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(plaqueText, plaqueX + plaqueW / 2, plaqueY + plaqueH / 2 + 0.5, plaqueW - 10);
+    ctx.restore();
+  }
+
+  // 4. Rota pontilhada progressiva + Aviãozinho monomotor animado
+  const fromPx = toPixel(transition.fromCoords);
+  const toPx = toPixel(transition.toCoords);
+  const dx = toPx.x - fromPx.x;
+  const dy = toPx.y - fromPx.y;
+  const dist = Math.hypot(dx, dy);
+  const midX = (fromPx.x + toPx.x) / 2;
+  const midY = (fromPx.y + toPx.y) / 2;
+  const arcLift = Math.min(72, Math.max(26, dist * 0.24));
+  const ctrlX = midX;
+  const ctrlY = Math.max(boxY + 24, midY - arcLift);
+
+  const rawT = Math.max(0, Math.min(1, transition.elapsed / Math.max(0.1, transition.flightDuration)));
+  // Smoothstep para decolagem e pouso suaves
+  const easedT = rawT * rawT * (3 - 2 * rawT);
+
+  const evalQuad = (t: number): { x: number; y: number } => {
+    const inv = 1 - t;
+    return {
+      x: inv * inv * fromPx.x + 2 * inv * t * ctrlX + t * t * toPx.x,
+      y: inv * inv * fromPx.y + 2 * inv * t * ctrlY + t * t * toPx.y,
+    };
+  };
+
+  const evalQuadTangent = (t: number): number => {
+    const inv = 1 - t;
+    const tx = 2 * inv * (ctrlX - fromPx.x) + 2 * t * (toPx.x - ctrlX);
+    const ty = 2 * inv * (ctrlY - fromPx.y) + 2 * t * (toPx.y - ctrlY);
+    return Math.atan2(ty, tx);
+  };
+
+  // Linha pontilhada vermelha/amarela traçada progressivamente atrás do aviãozinho
+  const steps = Math.max(12, Math.floor(easedT * 48));
+  if (easedT > 0.01) {
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    // Borda amarela pontilhada
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 5.5;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(fromPx.x, fromPx.y);
+    for (let i = 1; i <= steps; i++) {
+      const pt = evalQuad((easedT * i) / steps);
+      ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.stroke();
+
+    // Miolo vermelho pontilhado
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(fromPx.x, fromPx.y);
+    for (let i = 1; i <= steps; i++) {
+      const pt = evalQuad((easedT * i) / steps);
+      ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Aviãozinho monomotor
+  const planePos = evalQuad(easedT);
+  const planeAngle = evalQuadTangent(Math.min(0.99, easedT));
+  const altitude = Math.sin(easedT * Math.PI);
+  drawArcadeAirplane(ctx, planePos.x, planePos.y, planeAngle, altitude, story.animTime);
+
+  // 5. Banner dramático ao pousar: "PRÓXIMO DESAFIANTE: [NOME] - [PAÍS]"
+  if (transition.landed && currentOpp) {
+    const bannerAlpha = Math.min(
+      1,
+      (transition.elapsed - transition.flightDuration) * 5.5
+    );
+    ctx.save();
+    ctx.globalAlpha = bannerAlpha;
+
+    const bannerW = Math.min(620, boxW - 32);
+    const bannerH = 74;
+    const bannerX = boxX + (boxW - bannerW) / 2;
+    const bannerY = boxY + boxH - bannerH - 14;
+
+    ctx.fillStyle = 'rgba(9, 14, 24, 0.94)';
+    ctx.strokeStyle = currentOpp.isFinalBoss ? '#ef4444' : '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    const oppBannerImg = assets.getHeadSelect(currentOpp.fighter.id);
+    drawCircularPortrait(
+      ctx,
+      bannerX + 40,
+      bannerY + bannerH / 2,
+      24,
+      oppBannerImg,
+      currentOpp.fighter,
+      -1,
+      currentOpp.isFinalBoss ? '#ef4444' : '#ffd166'
+    );
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = currentOpp.isFinalBoss ? '#fca5a5' : '#7dd3fc';
+    ctx.fillText(
+      currentOpp.isFinalBoss ? '★ CHEFE FINAL · GRAND MASTER ★' : 'PRÓXIMO DESAFIANTE',
+      bannerX + 78,
+      bannerY + 22
+    );
+
+    ctx.font = '900 19px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(
+      `${currentOpp.fighter.name.toUpperCase()} - ${currentOpp.countryName.toUpperCase()}`,
+      bannerX + 78,
+      bannerY + 48,
+      bannerW - 96
+    );
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // Rodapé com instruções
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    'ESPAÇO / ENTER / GAMEPAD: PULAR ANIMAÇÃO  ·  ESC: MENU PRINCIPAL  ·  M: SOM',
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 14
+  );
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO HISTÓRIA — TELA ARCADE "CONTINUE?" (CONTAGEM 9..0) E "GAME OVER"
+// ============================================================================
+export function renderStoryContinueScreen(
+  ctx: CanvasRenderingContext2D,
+  story: StoryState,
+  continueState: StoryContinueState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const currentOpp = getCurrentStoryOpponent(story);
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Fundo arcade dramático escuro avermelhado
+  const bg = ctx.createRadialGradient(
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT * 0.45,
+    40,
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT * 0.5,
+    WORLD_WIDTH * 0.72
+  );
+  bg.addColorStop(0, continueState.gameOver ? '#2c0b12' : '#24101c');
+  bg.addColorStop(1, '#07090f');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Moldura externa
+  ctx.strokeStyle = continueState.gameOver ? '#ef4444' : '#f59e0b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(18, 18, WORLD_WIDTH - 36, WORLD_HEIGHT - 36);
+
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#f87171' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 30, 36);
+
+  ctx.textAlign = 'center';
+
+  if (continueState.gameOver) {
+    // Tela GAME OVER
+    const pulse = 1 + Math.sin(continueState.animTime * 6) * 0.04;
+    ctx.save();
+    ctx.translate(WORLD_WIDTH / 2, 168);
+    ctx.scale(pulse, pulse);
+    ctx.font = '900 72px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#090e14';
+    ctx.strokeText('GAME OVER', 0, 0);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillText('GAME OVER', 0, 0);
+    ctx.restore();
+
+    const loseRes = assets.getHeadLose(story.playerFighter.id);
+    drawPostFightPortrait(
+      ctx,
+      loseRes.img,
+      story.playerFighter,
+      WORLD_WIDTH / 2 - 76,
+      230,
+      152,
+      {
+        borderColor: '#991b1b',
+        bgTop: '#1f1215',
+        bgBottom: '#0c080a',
+        desaturate: loseRes.shouldDesaturate,
+        stunned: true,
+        facing: 1,
+      }
+    );
+
+    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText(
+      `${story.playerFighter.name.toUpperCase()} CAIU NO CAMINHO DA GLÓRIA`,
+      WORLD_WIDTH / 2,
+      416
+    );
+
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(
+      `VITÓRIAS: ${story.wins}  ·  PONTUAÇÃO: ${story.totalScore}  ·  CONTINUES: ${story.continuesUsed}`,
+      WORLD_WIDTH / 2,
+      448
+    );
+
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('Retornando ao Menu Inicial...', WORLD_WIDTH / 2, 504);
+
+    ctx.restore();
+    return;
+  }
+
+  // Cabeçalho "CONTINUE?"
+  ctx.font = '900 50px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#090e14';
+  ctx.strokeText('CONTINUE?', WORLD_WIDTH / 2, 74);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('CONTINUE?', WORLD_WIDTH / 2, 74);
+
+  if (currentOpp) {
+    ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText(
+      `ESTÁGIO ${currentOpp.stageNumber} · ${currentOpp.countryName.toUpperCase()} (${currentOpp.fighter.name.toUpperCase()})`,
+      WORLD_WIDTH / 2,
+      114
+    );
+  }
+
+  // Retrato headHit / headLose do jogador à esquerda
+  const hitRes = assets.getHeadHit(story.playerFighter.id);
+  const loseRes = assets.getHeadLose(story.playerFighter.id);
+  const portraitImg = loseRes.img ?? hitRes.img;
+  const portraitSize = 188;
+  drawPostFightPortrait(
+    ctx,
+    portraitImg,
+    story.playerFighter,
+    158,
+    158,
+    portraitSize,
+    {
+      borderColor: '#ef4444',
+      bgTop: '#241118',
+      bgBottom: '#0d090d',
+      desaturate: loseRes.img ? loseRes.shouldDesaturate : false,
+      stunned: true,
+      facing: 1,
+    }
+  );
+
+  ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(story.playerFighter.name.toUpperCase(), 158 + portraitSize / 2, 368);
+
+  // Contador gigante 9..0 à direita
+  const digit = Math.max(0, Math.min(9, Math.floor(continueState.countdown)));
+  const frac = continueState.countdown - Math.floor(continueState.countdown);
+  const scale = 1 + Math.pow(frac, 2.5) * 0.32;
+
+  ctx.save();
+  ctx.translate(546, 256);
+  ctx.scale(scale, scale);
+  ctx.font = '900 156px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#090e14';
+  ctx.strokeText(String(digit), 0, 0);
+  ctx.fillStyle = digit <= 3 ? '#ef4444' : '#ffd166';
+  ctx.fillText(String(digit), 0, 0);
+  ctx.restore();
+
+  // Botão piscante de Continue
+  const blink = Math.sin(continueState.animTime * 8) > -0.25;
+  const btnW = 460;
+  const btnH = 48;
+  const btnX = (WORLD_WIDTH - btnW) / 2;
+  const btnY = 414;
+
+  ctx.fillStyle = blink ? '#ffd166' : '#ca8a04';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(btnX, btnY, btnW, btnH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('▶ APERTE ENTER / ESPAÇO PARA CONTINUAR', WORLD_WIDTH / 2, btnY + btnH / 2);
+
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `CONTINUES USADOS: ${story.continuesUsed}  ·  ESC: DESISTIR (MENU PRINCIPAL)`,
+    WORLD_WIDTH / 2,
+    492
+  );
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO HISTÓRIA — TELA DE ZERAMENTO / CAMPEÃO MUNDIAL + CONFETES
+// ============================================================================
+const ENDING_CONFETTI_COLORS = [
+  '#ffd166',
+  '#ef4444',
+  '#38bdf8',
+  '#4ade80',
+  '#f472b6',
+  '#a78bfa',
+  '#fb923c',
+];
+
+export function renderStoryEndingScreen(
+  ctx: CanvasRenderingContext2D,
+  story: StoryState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const rank = getStoryRank(story);
+  const t = story.animTime;
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Fundo celebratório dourado / azul-marinho
+  const bg = ctx.createRadialGradient(
+    WORLD_WIDTH / 2,
+    180,
+    50,
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT / 2,
+    WORLD_WIDTH * 0.75
+  );
+  bg.addColorStop(0, '#1e2948');
+  bg.addColorStop(0.55, '#0f172a');
+  bg.addColorStop(1, '#050811');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Moldura dourada
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(14, 14, WORLD_WIDTH - 28, WORLD_HEIGHT - 28);
+
+  // Cabeçalho
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#f87171' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 26, 30);
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 34px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#090e14';
+  ctx.strokeText('★ CAMPEÃO MUNDIAL! ★', WORLD_WIDTH / 2, 46);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('★ CAMPEÃO MUNDIAL! ★', WORLD_WIDTH / 2, 46);
+
+  ctx.font = '800 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#7dd3fc';
+  ctx.fillText(
+    `${story.playerFighter.name.toUpperCase()} CONQUISTOU TODOS OS PAÍSES DO CRAB BOXING!`,
+    WORLD_WIDTH / 2,
+    76
+  );
+
+  // LADO ESQUERDO: Retrato headWin gigante + Coroa dourada + Cinturão Mundial
+  const leftCardX = 32;
+  const leftCardY = 98;
+  const leftCardW = 290;
+  const leftCardH = 326;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(255, 209, 102, 0.38)';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(leftCardX, leftCardY, leftCardW, leftCardH, 12);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  const winImg = assets.getHeadWin(story.playerFighter.id);
+  const portraitSize = 190;
+  const portraitX = leftCardX + (leftCardW - portraitSize) / 2;
+  const portraitY = leftCardY + 40;
+
+  drawPostFightPortrait(ctx, winImg, story.playerFighter, portraitX, portraitY, portraitSize, {
+    borderColor: '#ffd166',
+    bgTop: '#1e293b',
+    bgBottom: '#0b1220',
+    facing: 1,
+  });
+
+  // Coroa dourada flutuando sobre o retrato
+  const crownX = leftCardX + leftCardW / 2;
+  const crownY = portraitY - 6 + Math.sin(t * 4) * 3;
+  ctx.save();
+  ctx.translate(crownX, crownY);
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#92400e';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-26, 8);
+  ctx.lineTo(-30, -14);
+  ctx.lineTo(-12, -2);
+  ctx.lineTo(0, -20);
+  ctx.lineTo(12, -2);
+  ctx.lineTo(30, -14);
+  ctx.lineTo(26, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Joias da coroa
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(0, -4, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(-15, 0, 2.5, 0, Math.PI * 2);
+  ctx.arc(15, 0, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Nome + Cinturão Mundial
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(story.playerFighter.name.toUpperCase(), crownX, portraitY + portraitSize + 24);
+
+  // Faixa de Cinturão Mundial
+  const beltW = 244;
+  const beltH = 34;
+  const beltX = crownX - beltW / 2;
+  const beltY = portraitY + portraitSize + 44;
+  const beltGrad = ctx.createLinearGradient(beltX, beltY, beltX + beltW, beltY);
+  beltGrad.addColorStop(0, '#92400e');
+  beltGrad.addColorStop(0.25, '#f59e0b');
+  beltGrad.addColorStop(0.5, '#fef08a');
+  beltGrad.addColorStop(0.75, '#f59e0b');
+  beltGrad.addColorStop(1, '#92400e');
+  ctx.fillStyle = beltGrad;
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(beltX, beltY, beltW, beltH, 17);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#1e1b08';
+  ctx.fillText('★ CINTURÃO MUNDIAL ★', crownX, beltY + beltH / 2 + 0.5);
+
+  // LADO DIREITO SUPERIOR: Mapa-Múndi com todos os países conquistados
+  const mapCardX = 338;
+  const mapCardY = 98;
+  const mapCardW = 430;
+  const mapCardH = 224;
+
+  ctx.fillStyle = '#091524';
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(mapCardX, mapCardY, mapCardW, mapCardH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  const worldMapImg = assets.getWorldMap();
+  const mPad = 4;
+  const mbX = mapCardX + mPad;
+  const mbY = mapCardY + mPad;
+  const mbW = mapCardW - mPad * 2;
+  const mbH = mapCardH - mPad * 2;
+
+  let mdX = mbX;
+  let mdY = mbY;
+  let mdW = mbW;
+  let mdH = mbH;
+  if (worldMapImg && worldMapImg.naturalWidth > 0 && worldMapImg.naturalHeight > 0) {
+    const imgRatio = worldMapImg.naturalWidth / worldMapImg.naturalHeight;
+    const boxRatio = mbW / mbH;
+    if (imgRatio > boxRatio) {
+      mdW = mbW;
+      mdH = mbW / imgRatio;
+      mdY = mbY + (mbH - mdH) / 2;
+    } else {
+      mdH = mbH;
+      mdW = mbH * imgRatio;
+      mdX = mbX + (mbW - mdW) / 2;
+    }
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(mbX, mbY, mbW, mbH, 7);
+  ctx.clip();
+  if (worldMapImg) {
+    ctx.drawImage(worldMapImg, mdX, mdY, mdW, mdH);
+  } else {
+    drawFallbackVectorWorldMap(ctx, mdX, mdY, mdW, mdH, story);
+  }
+
+  // Rota dourada conectando todos os países conquistados
+  ctx.strokeStyle = 'rgba(255, 209, 102, 0.85)';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(
+    mdX + story.playerOriginCoords.x * mdW,
+    mdY + story.playerOriginCoords.y * mdH
+  );
+  for (const opp of story.opponents) {
+    ctx.lineTo(mdX + opp.mapCoords.x * mdW, mdY + opp.mapCoords.y * mdH);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Estrelas douradas de conquista em todos os países
+  for (const opp of story.opponents) {
+    const px = mdX + opp.mapCoords.x * mdW;
+    const py = mdY + opp.mapCoords.y * mdH;
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(px, py, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '900 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillText('★', px, py + 0.5);
+  }
+  ctx.restore();
+
+  // LADO DIREITO INFERIOR: Estatísticas da Campanha + Rank
+  const statsY = 334;
+  const statsH = 90;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(mapCardX, statsY, mapCardW, statsH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  const metrics: Array<{ label: string; value: string; color: string }> = [
+    { label: 'PONTOS', value: String(story.totalScore), color: '#ffd166' },
+    { label: 'VITÓRIAS', value: String(story.wins), color: '#4ade80' },
+    { label: 'KOs', value: String(story.kos), color: '#38bdf8' },
+    { label: 'CONTINUES', value: String(story.continuesUsed), color: '#fb923c' },
+  ];
+  const colW = (mapCardW - 92) / metrics.length;
+  for (let i = 0; i < metrics.length; i++) {
+    const cx = mapCardX + 10 + colW * i + colW / 2;
+    ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(metrics[i].label, cx, statsY + 24);
+
+    ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = metrics[i].color;
+    ctx.fillText(metrics[i].value, cx, statsY + 54);
+  }
+
+  // Selo de Rank (S / A / B / C)
+  const rankX = mapCardX + mapCardW - 44;
+  const rankY = statsY + statsH / 2;
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.14)';
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(rankX, rankY, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('RANK', rankX, rankY - 14);
+  ctx.font = '900 28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(rank.grade, rankX, rankY + 8);
+
+  // Título do Rank + Botão de retorno
+  ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#fde047';
+  ctx.fillText(rank.title, WORLD_WIDTH / 2, 448);
+
+  const btnW = 360;
+  const btnH = 42;
+  const btnX = (WORLD_WIDTH - btnW) / 2;
+  const btnY = 468;
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(btnX, btnY, btnW, btnH, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('▶ VOLTAR AO MENU PRINCIPAL (ENTER)', WORLD_WIDTH / 2, btnY + btnH / 2);
+
+  // Chuva de confetes coloridos animados por toda a tela
+  for (let i = 0; i < 64; i++) {
+    const seed = i * 137.508;
+    const speedY = 58 + (i % 7) * 14;
+    const xBase = ((seed * 19.3) % WORLD_WIDTH);
+    const x = (xBase + Math.sin(t * 2.2 + seed) * 28 + WORLD_WIDTH) % WORLD_WIDTH;
+    const y = ((seed * 7.1 + t * speedY) % (WORLD_HEIGHT + 30)) - 15;
+    const rot = t * (2.5 + (i % 5) * 0.7) + seed;
+    const w = 6 + (i % 4) * 2;
+    const h = 4 + (i % 3) * 1.5;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = ENDING_CONFETTI_COLORS[i % ENDING_CONFETTI_COLORS.length];
+    ctx.globalAlpha = 0.88;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.restore();
   }
 
   ctx.restore();

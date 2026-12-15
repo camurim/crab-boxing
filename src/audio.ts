@@ -3,6 +3,7 @@ import type { CombatEvent } from './physics';
 export class ArcadeAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private planeFlightStop: (() => void) | null = null;
   public muted = false;
 
   private ensureContext(): AudioContext | null {
@@ -41,7 +42,131 @@ export class ArcadeAudio {
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
+    if (this.muted) {
+      this.stopPlaneFlight();
+    }
     return this.muted;
+  }
+
+  /**
+   * Som sintetizado de motor de aviãozinho monomotor + vento durante o voo no Mapa-Múndi.
+   */
+  public startPlaneFlight(durationSeconds = 2.8): void {
+    this.stopPlaneFlight();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const dur = Math.max(0.4, durationSeconds);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.exponentialRampToValueAtTime(0.11, now + 0.2);
+    masterGain.gain.setValueAtTime(0.11, now + Math.max(0.25, dur - 0.35));
+    masterGain.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.04);
+    masterGain.connect(ctx.destination);
+
+    // Motor monomotor (oscilador grave modulado por LFO simulando a hélice)
+    const engineOsc = ctx.createOscillator();
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.setValueAtTime(78, now);
+    engineOsc.frequency.linearRampToValueAtTime(102, now + dur * 0.45);
+    engineOsc.frequency.linearRampToValueAtTime(84, now + dur);
+
+    const propLfo = ctx.createOscillator();
+    propLfo.type = 'sine';
+    propLfo.frequency.setValueAtTime(15, now);
+    propLfo.frequency.linearRampToValueAtTime(19, now + dur * 0.5);
+    propLfo.frequency.linearRampToValueAtTime(13, now + dur);
+
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(14, now);
+    propLfo.connect(lfoGain);
+    lfoGain.connect(engineOsc.frequency);
+
+    const engineFilter = ctx.createBiquadFilter();
+    engineFilter.type = 'lowpass';
+    engineFilter.frequency.setValueAtTime(340, now);
+    engineFilter.Q.setValueAtTime(1.4, now);
+
+    const engineGain = ctx.createGain();
+    engineGain.gain.setValueAtTime(0.55, now);
+
+    engineOsc.connect(engineFilter);
+    engineFilter.connect(engineGain);
+    engineGain.connect(masterGain);
+
+    // Vento contínuo suave (ruído em loop com bandpass)
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.getNoiseBuffer(ctx);
+    windSrc.loop = true;
+
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.setValueAtTime(720, now);
+    windFilter.frequency.linearRampToValueAtTime(1120, now + dur * 0.5);
+    windFilter.frequency.linearRampToValueAtTime(640, now + dur);
+    windFilter.Q.setValueAtTime(0.9, now);
+
+    const windGain = ctx.createGain();
+    windGain.gain.setValueAtTime(0.32, now);
+
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(masterGain);
+
+    engineOsc.start(now);
+    propLfo.start(now);
+    windSrc.start(now);
+
+    const stopAt = now + dur + 0.08;
+    engineOsc.stop(stopAt);
+    propLfo.stop(stopAt);
+    windSrc.stop(stopAt);
+
+    let stopped = false;
+    this.planeFlightStop = () => {
+      if (stopped) return;
+      stopped = true;
+      try {
+        const t = ctx.currentTime;
+        masterGain.gain.cancelScheduledValues(t);
+        masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), t);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+        engineOsc.stop(t + 0.05);
+        propLfo.stop(t + 0.05);
+        windSrc.stop(t + 0.05);
+      } catch {
+        // Ignora caso os nós já tenham sido encerrados
+      }
+      this.planeFlightStop = null;
+    };
+  }
+
+  public stopPlaneFlight(): void {
+    if (this.planeFlightStop) {
+      this.planeFlightStop();
+    }
+  }
+
+  /** Acorde curto estilo arcade + impacto leve ao pousar no país de destino. */
+  public playPlaneLand(): void {
+    this.stopPlaneFlight();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    // Impacto leve de pouso
+    this.tone(ctx, now, 165, 58, 0.14, 'triangle', 0.18);
+    this.filteredNoise(ctx, now, 0.08, 'lowpass', 480, 0.9, 0.14);
+
+    // Acorde arcade curto (D5 + F#5 + A5 -> D6)
+    const chord = [587.33, 739.99, 880.0];
+    for (let i = 0; i < chord.length; i++) {
+      this.tone(ctx, now + 0.03 + i * 0.025, chord[i], chord[i] * 1.002, 0.28, 'square', 0.08);
+      this.tone(ctx, now + 0.03 + i * 0.025, chord[i] * 0.5, chord[i] * 0.5, 0.26, 'triangle', 0.07);
+    }
+    this.tone(ctx, now + 0.11, 1174.66, 1174.66, 0.34, 'triangle', 0.11);
   }
 
   public playUiMove(): void {

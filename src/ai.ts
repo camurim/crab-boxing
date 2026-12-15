@@ -14,7 +14,7 @@ export const CPU_DIFFICULTIES: readonly CpuDifficulty[] = [
   'profissional',
 ];
 
-interface DifficultyConfig {
+export interface DifficultyConfig {
   reactionInterval: number;
   punchMinInterval: number;
   punchProbability: number;
@@ -88,6 +88,7 @@ const DIFFICULTY_CONFIGS: Record<CpuDifficulty, DifficultyConfig> = {
 
 export interface CpuControllerState {
   difficulty: CpuDifficulty;
+  configOverride?: DifficultyConfig;
   reactionTimer: number;
   punchDecisionCooldown: number;
   retreatTimer: number;
@@ -100,9 +101,13 @@ export interface CpuControllerState {
   wasPunching: boolean;
 }
 
-export function createCpuController(difficulty: CpuDifficulty): CpuControllerState {
+export function createCpuController(
+  difficulty: CpuDifficulty,
+  configOverride?: DifficultyConfig
+): CpuControllerState {
   return {
     difficulty,
+    configOverride,
     reactionTimer: 0,
     punchDecisionCooldown: 0.25,
     retreatTimer: 0,
@@ -138,7 +143,7 @@ export function computeCpuInput(
   state: GameState,
   dt: number
 ): FighterInput {
-  const config = DIFFICULTY_CONFIGS[ai.difficulty];
+  const config = ai.configOverride ?? DIFFICULTY_CONFIGS[ai.difficulty];
   const player = state.fighters[0];
   const cpu = state.fighters[1];
 

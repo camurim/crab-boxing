@@ -31,11 +31,15 @@ import {
   type PostFightState,
 } from './physics';
 import {
+  getStoryWorldMapRect,
   renderGame,
   renderLanLobby,
   renderMainMenu,
   renderPostFightScreen,
   renderSelectScreen,
+  renderStoryContinueScreen,
+  renderStoryEndingScreen,
+  renderStoryWorldMap,
   renderTournamentBracket,
   renderTournamentPodium,
   renderTournamentSetup,
@@ -45,6 +49,18 @@ import {
   type MainMenuState,
   type SelectScreenState,
 } from './renderer';
+import {
+  createStoryContinueState,
+  createStoryCpuController,
+  createStoryMapTransition,
+  createStoryState,
+  getCurrentStoryOpponent,
+  recordStoryContinue,
+  recordStoryVictory,
+  type StoryContinueState,
+  type StoryMapTransitionState,
+  type StoryState,
+} from './story';
 import {
   createTournamentState,
   findMatchById,
@@ -179,7 +195,7 @@ const P2_PUNCH_CODES = new Set(['Enter', 'NumpadEnter', 'KeyL']);
 const P1_SPECIAL_CODES = new Set(['KeyE', 'ShiftLeft']);
 const P2_SPECIAL_CODES = new Set(['KeyK', 'ShiftRight']);
 const HOLD_FOR_SPECIAL_SECONDS = 0.35;
-const MENU_ITEM_COUNT = 4;
+const MENU_ITEM_COUNT = 5;
 const TOURNAMENT_SUBMODES: readonly TournamentMode[] = ['local', 'lan_host', 'lan_client'];
 
 const VALID_ARM_TYPES = new Set(['sleeve', 'muscular', 'hairy', 'classic']);
@@ -193,6 +209,13 @@ function isOptionalStringArray(val: unknown): boolean {
   return val === undefined || (Array.isArray(val) && val.every((item) => typeof item === 'string'));
 }
 
+function isOptionalMapCoords(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!v || typeof v !== 'object') return false;
+  const obj = v as Record<string, unknown>;
+  return typeof obj.x === 'number' && typeof obj.y === 'number';
+}
+
 function isValidFighterProfile(raw: unknown): raw is FighterProfile {
   if (!raw || typeof raw !== 'object') return false;
   const obj = raw as Record<string, unknown>;
@@ -201,6 +224,8 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     typeof obj.id === 'string' &&
     typeof obj.name === 'string' &&
     isOptionalString(obj.tagline) &&
+    isOptionalString(obj.countryName) &&
+    isOptionalMapCoords(obj.mapCoords) &&
     isOptionalString(obj.headNormal) &&
     isOptionalString(obj.headHit) &&
     isOptionalString(obj.headSelect) &&
@@ -285,6 +310,9 @@ type ScreenMode =
   | 'menu'
   | 'lan_lobby'
   | 'select'
+  | 'story_map'
+  | 'story_continue'
+  | 'story_ending'
   | 'match'
   | 'post_fight'
   | 'tournament_setup'
@@ -382,6 +410,7 @@ function bootstrap(): void {
 
   let roster: FighterProfile[] = [...DEFAULT_FIGHTER_PROFILES];
   assets.preloadRoster(roster);
+  assets.preloadWorldMap();
 
   let screen: ScreenMode = 'menu';
 
@@ -433,6 +462,9 @@ function bootstrap(): void {
     animTime: 0,
   };
 
+  let storyState: StoryState | null = null;
+  let storyMapState: StoryMapTransitionState | null = null;
+  let storyContinueState: StoryContinueState | null = null;
   let cpuController: CpuControllerState = createCpuController(menuState.difficulty);
   let state: GameState = createInitialGameState([
     roster[selectState.p1Index],
@@ -482,11 +514,19 @@ function bootstrap(): void {
     }
   };
 
-  const openMenu = (): void => {
+  const openMenu = (notice?: string): void => {
+    audio.stopPlaneFlight();
     lanSession.disconnect();
     tournamentLan.disconnect();
     activeTournamentMatchId = null;
+    storyState = null;
+    storyMapState = null;
+    storyContinueState = null;
     screen = 'menu';
+    if (notice) {
+      menuState.noticeText = notice;
+      menuState.noticeTimer = 5.0;
+    }
     p1PunchQueued = false;
     p2PunchQueued = false;
     remoteClientPunchQueued = false;
@@ -842,8 +882,25 @@ function bootstrap(): void {
     const quote = quotes[Math.floor(Math.random() * quotes.length)] ?? DEFAULT_WIN_QUOTES[0];
 
     let p1Label = 'P1';
-    let p2Label = selectState.mode === '1p_cpu' ? 'CPU' : 'P2';
-    let pfMode: PostFightMode = selectState.mode === 'lan_host' ? 'lan_host' : 'local';
+    const currentStoryOpp =
+      selectState.mode === 'story' && storyState ? getCurrentStoryOpponent(storyState) : null;
+    const isStoryFinalBoss = Boolean(currentStoryOpp?.isFinalBoss);
+    let p2Label =
+      currentStoryOpp
+        ? currentStoryOpp.countryName.toUpperCase()
+        : selectState.mode === '1p_cpu'
+          ? 'CPU'
+          : 'P2';
+    let pfMode: PostFightMode =
+      selectState.mode === 'story'
+        ? 'story'
+        : selectState.mode === 'lan_host'
+          ? 'lan_host'
+          : 'local';
+
+    if (selectState.mode === 'story' && storyState && winnerId === 1) {
+      recordStoryVictory(storyState, f1.score, winReason === 'ko');
+    }
 
     if (activeTournamentMatchId) {
       const m = findMatchById(tournamentState.rounds, activeTournamentMatchId);
@@ -877,7 +934,7 @@ function bootstrap(): void {
       animTime: 0,
       selectedOption: 0,
       mode: pfMode,
-      isGrandFinal: activeMatchIsGrandFinal,
+      isGrandFinal: activeMatchIsGrandFinal || isStoryFinalBoss,
       tournamentAutoAdvanceTimer: 6.0,
     };
 
@@ -902,6 +959,22 @@ function bootstrap(): void {
       return;
     }
     audio.playUiConfirm(true);
+    if (postFightState.mode === 'story' && storyState) {
+      if (postFightState.selectedOption === 0) {
+        if (storyState.completed) {
+          openStoryEnding();
+          return;
+        }
+        if (postFightState.winnerId !== 1) {
+          openStoryContinue();
+          return;
+        }
+        openStoryMapTransition();
+        return;
+      }
+      openMenu();
+      return;
+    }
     if (postFightState.selectedOption === 0) {
       startMatch();
     } else if (postFightState.selectedOption === 1) {
@@ -914,6 +987,65 @@ function bootstrap(): void {
     } else {
       openMenu();
     }
+  };
+
+  const openStoryContinue = (): void => {
+    if (!storyState) {
+      openMenu();
+      return;
+    }
+    postFightState = null;
+    storyContinueState = createStoryContinueState();
+    screen = 'story_continue';
+  };
+
+  const openStoryEnding = (): void => {
+    if (!storyState) {
+      openMenu();
+      return;
+    }
+    postFightState = null;
+    storyMapState = null;
+    storyContinueState = null;
+    storyState.animTime = 0;
+    screen = 'story_ending';
+    audio.playChampionFanfare();
+  };
+
+  const openStoryMapTransition = (): void => {
+    if (!storyState) {
+      openMenu();
+      return;
+    }
+    const transition = createStoryMapTransition(storyState);
+    if (!transition) {
+      openMenu();
+      return;
+    }
+    postFightState = null;
+    storyMapState = transition;
+    screen = 'story_map';
+    audio.startPlaneFlight(transition.flightDuration);
+  };
+
+  const startStoryStageMatch = (): void => {
+    if (!storyState) return;
+    audio.stopPlaneFlight();
+    storyMapState = null;
+    storyContinueState = null;
+    const currentOpp = getCurrentStoryOpponent(storyState);
+    if (!currentOpp) {
+      openMenu();
+      return;
+    }
+    postFightState = null;
+    state = createInitialGameState([storyState.playerFighter, currentOpp.fighter]);
+    cpuController = createStoryCpuController(storyState);
+    p1PunchQueued = false;
+    p2PunchQueued = false;
+    remoteClientPunchQueued = false;
+    screen = 'match';
+    audio.playBell();
   };
 
   const startMatch = (): void => {
@@ -1093,11 +1225,14 @@ function bootstrap(): void {
   const confirmMenuItem = (): void => {
     if (menuState.selectedIndex === 0) {
       audio.playUiConfirm(true);
-      openSelectScreen('1p_cpu');
+      openSelectScreen('story');
     } else if (menuState.selectedIndex === 1) {
       audio.playUiConfirm(true);
-      openSelectScreen('2p_local');
+      openSelectScreen('1p_cpu');
     } else if (menuState.selectedIndex === 2) {
+      audio.playUiConfirm(true);
+      openSelectScreen('2p_local');
+    } else if (menuState.selectedIndex === 3) {
       audio.playUiConfirm(true);
       openLanLobby(null);
     } else {
@@ -1115,6 +1250,15 @@ function bootstrap(): void {
       audio.playUiConfirm(true);
       connectLan('client');
     }
+  };
+
+  const handleSelectConfirmStory = (): void => {
+    const playerFighter = roster[selectState.p1Index % roster.length];
+    storyState = createStoryState(playerFighter, roster);
+    selectState.p1Ready = true;
+    selectState.p2Ready = true;
+    audio.playUiConfirm(true);
+    openStoryMapTransition();
   };
 
   const handleSelectConfirm1P = (): void => {
@@ -1166,6 +1310,53 @@ function bootstrap(): void {
     // ------------------------------------------------------------------
     // 1. MENU INICIAL
     // ------------------------------------------------------------------
+    // Ferramenta rápida de calibração de coordenadas no Mapa-Múndi (dev)
+    // Clique sobre o mapa durante a transição do Modo História para obter { x, y } normalizados no console.
+    if (screen === 'story_map') {
+      if (event.code === 'Escape') {
+        audio.stopPlaneFlight();
+        audio.playUiConfirm(false);
+        openMenu();
+        return;
+      }
+      if (event.code === 'Space' || event.code === 'Enter') {
+        audio.stopPlaneFlight();
+        audio.playUiConfirm(true);
+        startStoryStageMatch();
+        return;
+      }
+      return;
+    }
+
+    if (screen === 'story_continue' && storyState && storyContinueState) {
+      if (storyContinueState.gameOver) {
+        if (event.code === 'Space' || event.code === 'Enter' || event.code === 'Escape') {
+          openMenu();
+        }
+        return;
+      }
+      if (event.code === 'Escape') {
+        audio.playUiConfirm(false);
+        openMenu();
+        return;
+      }
+      if (event.code === 'Space' || event.code === 'Enter') {
+        recordStoryContinue(storyState);
+        audio.playUiConfirm(true);
+        startStoryStageMatch();
+        return;
+      }
+      return;
+    }
+
+    if (screen === 'story_ending') {
+      if (event.code === 'Space' || event.code === 'Enter' || event.code === 'Escape') {
+        audio.playUiConfirm(true);
+        openMenu();
+      }
+      return;
+    }
+
     if (screen === 'menu') {
       if (event.code === 'ArrowUp' || event.code === 'KeyW') {
         menuState.selectedIndex =
@@ -1179,7 +1370,7 @@ function bootstrap(): void {
         return;
       }
       if (
-        menuState.selectedIndex === 0 &&
+        menuState.selectedIndex === 1 &&
         (event.code === 'ArrowLeft' ||
           event.code === 'ArrowRight' ||
           event.code === 'KeyA' ||
@@ -1190,7 +1381,7 @@ function bootstrap(): void {
         audio.playUiMove();
         return;
       }
-      if (menuState.selectedIndex === 3) {
+      if (menuState.selectedIndex === 4) {
         if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
           menuState.tournamentSubmode = cycleTournamentSubmode(menuState.tournamentSubmode, -1);
           audio.playUiMove();
@@ -1597,6 +1788,25 @@ function bootstrap(): void {
         return;
       }
 
+      if (selectState.mode === 'story') {
+        if (moveLeft) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          audio.playUiMove();
+          return;
+        }
+        if (moveRight) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          audio.playUiMove();
+          return;
+        }
+        if (anyConfirm) {
+          handleSelectConfirmStory();
+        }
+        return;
+      }
+
       if (selectState.mode === '1p_cpu') {
         const toggleDiff =
           event.code === 'KeyW' ||
@@ -1717,14 +1927,20 @@ function bootstrap(): void {
         return;
       }
 
-      if (postFightState.mode === 'local' || postFightState.mode === 'lan_host') {
+      if (
+        postFightState.mode === 'story' ||
+        postFightState.mode === 'local' ||
+        postFightState.mode === 'lan_host'
+      ) {
+        const optionCount = postFightState.mode === 'story' ? 2 : 3;
         if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
-          postFightState.selectedOption = (postFightState.selectedOption + 2) % 3;
+          postFightState.selectedOption =
+            (postFightState.selectedOption + optionCount - 1) % optionCount;
           audio.playUiMove();
           return;
         }
         if (event.code === 'ArrowRight' || event.code === 'KeyD') {
-          postFightState.selectedOption = (postFightState.selectedOption + 1) % 3;
+          postFightState.selectedOption = (postFightState.selectedOption + 1) % optionCount;
           audio.playUiMove();
           return;
         }
@@ -1817,7 +2033,11 @@ function bootstrap(): void {
       if (P1_SPECIAL_CODES.has(event.code) || P2_SPECIAL_CODES.has(event.code)) {
         p2SpecialQueued = true;
       }
-    } else if (selectState.mode === '1p_cpu' || selectState.mode === 'lan_host') {
+    } else if (
+      selectState.mode === 'story' ||
+      selectState.mode === '1p_cpu' ||
+      selectState.mode === 'lan_host'
+    ) {
       if (P1_PUNCH_CODES.has(event.code) || P2_PUNCH_CODES.has(event.code)) {
         p1PunchQueued = true;
       }
@@ -1855,7 +2075,59 @@ function bootstrap(): void {
     pressedKeys.clear();
   });
 
+  canvas.addEventListener('click', (event: MouseEvent) => {
+    if (screen !== 'story_map') return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const wx = ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH;
+    const wy = ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT;
+    const { drawX, drawY, drawW, drawH } = getStoryWorldMapRect(assets);
+    if (wx < drawX || wx > drawX + drawW || wy < drawY || wy > drawY + drawH) {
+      return;
+    }
+    const x = Number(((wx - drawX) / drawW).toFixed(2));
+    const y = Number(((wy - drawY) / drawH).toFixed(2));
+    console.log('[Crab Boxing Map Calibration]', { x, y }, `mapCoords: ${JSON.stringify({ x, y })}`);
+  });
+
   const pollGamepadNavigation = (pad0: GamepadSnapshot, pad1: GamepadSnapshot): void => {
+    if (screen === 'story_map') {
+      if (pad0.cancelPressed) {
+        audio.stopPlaneFlight();
+        audio.playUiConfirm(false);
+        openMenu();
+      } else if (pad0.confirmPressed || pad0.startPressed) {
+        audio.stopPlaneFlight();
+        audio.playUiConfirm(true);
+        startStoryStageMatch();
+      }
+      return;
+    }
+
+    if (screen === 'story_continue' && storyState && storyContinueState) {
+      if (storyContinueState.gameOver) {
+        if (pad0.confirmPressed || pad0.startPressed || pad0.cancelPressed) {
+          openMenu();
+        }
+      } else if (pad0.cancelPressed) {
+        audio.playUiConfirm(false);
+        openMenu();
+      } else if (pad0.confirmPressed || pad0.startPressed) {
+        recordStoryContinue(storyState);
+        audio.playUiConfirm(true);
+        startStoryStageMatch();
+      }
+      return;
+    }
+
+    if (screen === 'story_ending') {
+      if (pad0.confirmPressed || pad0.startPressed || pad0.cancelPressed) {
+        audio.playUiConfirm(true);
+        openMenu();
+      }
+      return;
+    }
+
     if (screen === 'menu') {
       if (pad0.upEdge) {
         menuState.selectedIndex =
@@ -1864,10 +2136,10 @@ function bootstrap(): void {
       } else if (pad0.downEdge) {
         menuState.selectedIndex = (menuState.selectedIndex + 1) % MENU_ITEM_COUNT;
         audio.playUiMove();
-      } else if (menuState.selectedIndex === 0 && (pad0.leftEdge || pad0.rightEdge)) {
+      } else if (menuState.selectedIndex === 1 && (pad0.leftEdge || pad0.rightEdge)) {
         menuState.difficulty = cycleDifficulty(menuState.difficulty, pad0.leftEdge ? -1 : 1);
         audio.playUiMove();
-      } else if (menuState.selectedIndex === 3 && (pad0.leftEdge || pad0.rightEdge)) {
+      } else if (menuState.selectedIndex === 4 && (pad0.leftEdge || pad0.rightEdge)) {
         menuState.tournamentSubmode = cycleTournamentSubmode(
           menuState.tournamentSubmode,
           pad0.leftEdge ? -1 : 1
@@ -1978,6 +2250,21 @@ function bootstrap(): void {
         }
         return;
       }
+      if (selectState.mode === 'story') {
+        if (pad0.leftEdge) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          audio.playUiMove();
+        } else if (pad0.rightEdge) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          audio.playUiMove();
+        }
+        if (pad0.confirmPressed || pad0.startPressed) {
+          handleSelectConfirmStory();
+        }
+        return;
+      }
       if (selectState.mode === '1p_cpu') {
         if (!selectState.p1Ready) {
           if (pad0.leftEdge) {
@@ -2043,12 +2330,18 @@ function bootstrap(): void {
     }
 
     if (screen === 'post_fight' && postFightState) {
-      if (postFightState.mode === 'local' || postFightState.mode === 'lan_host') {
+      if (
+        postFightState.mode === 'story' ||
+        postFightState.mode === 'local' ||
+        postFightState.mode === 'lan_host'
+      ) {
+        const optionCount = postFightState.mode === 'story' ? 2 : 3;
         if (pad0.leftEdge || pad1.leftEdge) {
-          postFightState.selectedOption = (postFightState.selectedOption + 2) % 3;
+          postFightState.selectedOption =
+            (postFightState.selectedOption + optionCount - 1) % optionCount;
           audio.playUiMove();
         } else if (pad0.rightEdge || pad1.rightEdge) {
-          postFightState.selectedOption = (postFightState.selectedOption + 1) % 3;
+          postFightState.selectedOption = (postFightState.selectedOption + 1) % optionCount;
           audio.playUiMove();
         }
       }
@@ -2274,14 +2567,13 @@ function bootstrap(): void {
     const arrowY =
       (pressedKeys.has('ArrowDown') ? 1 : 0) - (pressedKeys.has('ArrowUp') ? 1 : 0);
 
-    const p1MoveX =
-      selectState.mode === '1p_cpu'
-        ? Math.sign(p1KeyX + arrowX + pad0.moveX)
-        : Math.sign(p1KeyX + pad0.moveX);
-    const p1MoveY =
-      selectState.mode === '1p_cpu'
-        ? Math.sign(p1KeyY + arrowY + pad0.moveY)
-        : Math.sign(p1KeyY + pad0.moveY);
+    const isSinglePlayerCpu = selectState.mode === '1p_cpu' || selectState.mode === 'story';
+    const p1MoveX = isSinglePlayerCpu
+      ? Math.sign(p1KeyX + arrowX + pad0.moveX)
+      : Math.sign(p1KeyX + pad0.moveX);
+    const p1MoveY = isSinglePlayerCpu
+      ? Math.sign(p1KeyY + arrowY + pad0.moveY)
+      : Math.sign(p1KeyY + pad0.moveY);
 
     const p1: FighterInput = {
       moveX: p1MoveX,
@@ -2290,15 +2582,14 @@ function bootstrap(): void {
       specialPressed: p1SpecialQueued,
     };
 
-    const p2: FighterInput =
-      selectState.mode === '1p_cpu'
-        ? computeCpuInput(cpuController, state, dt)
-        : {
-            moveX: Math.sign(arrowX + pad1.moveX),
-            moveY: Math.sign(arrowY + pad1.moveY),
-            punchPressed: p2PunchQueued,
-            specialPressed: p2SpecialQueued,
-          };
+    const p2: FighterInput = isSinglePlayerCpu
+      ? computeCpuInput(cpuController, state, dt)
+      : {
+          moveX: Math.sign(arrowX + pad1.moveX),
+          moveY: Math.sign(arrowY + pad1.moveY),
+          punchPressed: p2PunchQueued,
+          specialPressed: p2SpecialQueued,
+        };
 
     p1PunchQueued = false;
     p2PunchQueued = false;
@@ -2358,6 +2649,54 @@ function bootstrap(): void {
     } else if (screen === 'select') {
       selectState.animTime += frameDt;
       renderSelectScreen(ctx, roster, selectState, assets, { muted: audio.muted });
+    } else if (screen === 'story_map' && storyState && storyMapState) {
+      storyState.animTime += frameDt;
+      storyMapState.elapsed += frameDt;
+
+      if (!storyMapState.landed && storyMapState.elapsed >= storyMapState.flightDuration) {
+        storyMapState.landed = true;
+        storyMapState.landingFlash = 1.0;
+        audio.playPlaneLand();
+      }
+      if (storyMapState.landingFlash > 0) {
+        storyMapState.landingFlash = Math.max(0, storyMapState.landingFlash - frameDt * 2.2);
+      }
+
+      if (
+        storyMapState.elapsed >=
+        storyMapState.flightDuration + storyMapState.arrivalBannerDuration
+      ) {
+        startStoryStageMatch();
+      } else {
+        renderStoryWorldMap(ctx, storyState, storyMapState, assets, { muted: audio.muted });
+      }
+    } else if (screen === 'story_continue' && storyState && storyContinueState) {
+      storyContinueState.animTime += frameDt;
+      if (!storyContinueState.gameOver) {
+        storyContinueState.countdown = Math.max(0, storyContinueState.countdown - frameDt);
+        const digit = Math.floor(storyContinueState.countdown);
+        if (digit < storyContinueState.lastBeepDigit && digit >= 0) {
+          storyContinueState.lastBeepDigit = digit;
+          audio.playUiMove();
+        }
+        if (storyContinueState.countdown <= 0) {
+          storyContinueState.gameOver = true;
+          audio.playUiDisabled();
+        }
+      } else {
+        storyContinueState.gameOverTimer -= frameDt;
+        if (storyContinueState.gameOverTimer <= 0) {
+          openMenu();
+        }
+      }
+      if (screen === 'story_continue' && storyState && storyContinueState) {
+        renderStoryContinueScreen(ctx, storyState, storyContinueState, assets, {
+          muted: audio.muted,
+        });
+      }
+    } else if (screen === 'story_ending' && storyState) {
+      storyState.animTime += frameDt;
+      renderStoryEndingScreen(ctx, storyState, assets, { muted: audio.muted });
     } else if (screen === 'post_fight' && postFightState) {
       postFightState.animTime += frameDt;
       if (
@@ -2484,19 +2823,24 @@ function bootstrap(): void {
         : selectState.mode === 'lan_host' || selectState.mode === 'lan_client'
           ? 'P1 (HOST)'
           : 'P1';
+      const storyOpp = selectState.mode === 'story' && storyState ? getCurrentStoryOpponent(storyState) : null;
       const p2Tag = activeTournamentMatchId
         ? tournamentP2IsCpu
           ? 'CPU'
           : 'P2'
-        : selectState.mode === '1p_cpu'
-          ? selectState.difficulty === 'profissional'
-            ? 'CPU (PRO)'
-            : selectState.difficulty === 'amador'
-              ? 'CPU (AMADOR)'
-              : 'CPU (INICIANTE)'
-          : selectState.mode === 'lan_host' || selectState.mode === 'lan_client'
-            ? 'P2 (LAN)'
-            : 'P2';
+        : storyOpp
+          ? storyOpp.isFinalBoss
+            ? `CHEFE · ${storyOpp.countryName.toUpperCase()}`
+            : `EST. ${storyOpp.stageNumber} · ${storyOpp.countryName.toUpperCase()}`
+          : selectState.mode === '1p_cpu'
+            ? selectState.difficulty === 'profissional'
+              ? 'CPU (PRO)'
+              : selectState.difficulty === 'amador'
+                ? 'CPU (AMADOR)'
+                : 'CPU (INICIANTE)'
+            : selectState.mode === 'lan_host' || selectState.mode === 'lan_client'
+              ? 'P2 (LAN)'
+              : 'P2';
       const spectatorBanner =
         isTournamentLanClient && !isTournamentClientFighter
           ? '👁 MODO ESPECTADOR — ASSISTINDO AO VIVO'
