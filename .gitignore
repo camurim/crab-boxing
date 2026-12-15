@@ -20,3 +20,7 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Package files
+*.zip
+*.tar.gz
