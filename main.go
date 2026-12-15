@@ -230,6 +230,42 @@ type serverInfo struct {
 	WsURL string `json:"wsUrl"`
 }
 
+func listenWithFallback(startPort, maxAttempts int) (net.Listener, int, error) {
+	if startPort < 0 || startPort > 65535 {
+		return nil, 0, fmt.Errorf("porta inválida: %d (use 0 ou 1-65535)", startPort)
+	}
+	if startPort == 0 {
+		ln, err := net.Listen("tcp", ":0")
+		if err != nil {
+			return nil, 0, err
+		}
+		return ln, ln.Addr().(*net.TCPAddr).Port, nil
+	}
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+
+	var lastErr error
+	for i := 0; i < maxAttempts; i++ {
+		candidate := startPort + i
+		if candidate > 65535 {
+			break
+		}
+		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", candidate))
+		if err == nil {
+			return ln, candidate, nil
+		}
+		lastErr = err
+	}
+
+	// Último fallback: deixa o SO escolher qualquer porta livre
+	if ln, err := net.Listen("tcp", ":0"); err == nil {
+		return ln, ln.Addr().(*net.TCPAddr).Port, nil
+	}
+
+	return nil, 0, fmt.Errorf("nenhuma porta disponível a partir de %d (%d tentativas): %w", startPort, maxAttempts, lastErr)
+}
+
 func main() {
 	// Janelas nativas (GTK/Cocoa/Win32) exigem execução na thread principal do SO
 	runtime.LockOSThread()
@@ -241,21 +277,29 @@ func main() {
 		}
 	}
 
-	portFlag := flag.Int("port", defaultPort, "Porta HTTP/WebSocket do servidor Crab Boxing")
+	portFlag := flag.Int("port", defaultPort, "Porta HTTP/WebSocket inicial do servidor Crab Boxing (incrementa automaticamente se ocupada)")
 	serverOnlyFlag := flag.Bool("server", false, "Executar apenas como servidor LAN sem abrir janela nativa")
 	debugFlag := flag.Bool("debug", false, "Habilitar DevTools na janela nativa")
 	flag.Parse()
-
-	port := *portFlag
-	localIP := detectLocalIP()
-	localURL := fmt.Sprintf("http://localhost:%d", port)
-	lanURL := fmt.Sprintf("http://%s:%d", localIP, port)
-	wsURL := fmt.Sprintf("ws://%s:%d/ws", localIP, port)
 
 	distFS, err := fs.Sub(embeddedDist, "web/dist")
 	if err != nil {
 		log.Fatalf("Erro ao carregar assets embutidos web/dist: %v", err)
 	}
+
+	requestedPort := *portFlag
+	ln, port, err := listenWithFallback(requestedPort, 100)
+	if err != nil {
+		log.Fatalf("Erro ao abrir porta %d: %v", requestedPort, err)
+	}
+	if requestedPort != 0 && port != requestedPort {
+		log.Printf("Porta %d indisponível; usando porta alternativa %d.", requestedPort, port)
+	}
+
+	localIP := detectLocalIP()
+	localURL := fmt.Sprintf("http://localhost:%d", port)
+	lanURL := fmt.Sprintf("http://%s:%d", localIP, port)
+	wsURL := fmt.Sprintf("ws://%s:%d/ws", localIP, port)
 
 	room := &lanRoom{}
 	tHub := newTournamentHub()
@@ -480,12 +524,6 @@ func main() {
 	// Arquivos estáticos embutidos do front-end (web/dist/)
 	fileServer := http.FileServer(http.FS(distFS))
 	mux.Handle("/", fileServer)
-
-	addr := fmt.Sprintf(":%d", port)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		log.Fatalf("Erro ao abrir porta %d: %v", port, err)
-	}
 
 	srv := &http.Server{Handler: mux}
 
