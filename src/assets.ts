@@ -1,6 +1,13 @@
 import type { FighterProfile } from './physics';
 
-export type AssetSlotName = 'headNormal' | 'headHit' | 'headSelect' | 'headHud' | 'armSprite';
+export type AssetSlotName =
+  | 'headNormal'
+  | 'headHit'
+  | 'headSelect'
+  | 'headHud'
+  | 'headWin'
+  | 'headLose'
+  | 'armSprite';
 
 export interface AssetSlot {
   loaded: boolean;
@@ -12,6 +19,8 @@ export interface FighterAssetSlots {
   headHit: AssetSlot;
   headSelect: AssetSlot;
   headHud: AssetSlot;
+  headWin: AssetSlot;
+  headLose: AssetSlot;
   armSprite: AssetSlot;
 }
 
@@ -19,6 +28,12 @@ export interface ResolvedHeadHit {
   img: HTMLImageElement | null;
   /** Verdadeiro quando headHit não existe e reutilizamos headNormal com efeito visual extra de tontura. */
   isFallbackFromNormal: boolean;
+}
+
+export interface ResolvedHeadLose {
+  img: HTMLImageElement | null;
+  /** Verdadeiro quando headLose e headHit não existem e reutilizamos headNormal em tons dessaturados/cinza. */
+  shouldDesaturate: boolean;
 }
 
 function createEmptySlot(): AssetSlot {
@@ -73,6 +88,8 @@ export class AssetManager {
         headHit: createEmptySlot(),
         headSelect: createEmptySlot(),
         headHud: createEmptySlot(),
+        headWin: createEmptySlot(),
+        headLose: createEmptySlot(),
         armSprite: createEmptySlot(),
       };
 
@@ -82,6 +99,8 @@ export class AssetManager {
       this.loadSlot(slots.headHit, profile.headHit);
       this.loadSlot(slots.headSelect, profile.headSelect);
       this.loadSlot(slots.headHud, profile.headHud);
+      this.loadSlot(slots.headWin, profile.headWin);
+      this.loadSlot(slots.headLose, profile.headLose);
       this.loadSlot(slots.armSprite, profile.armSprite);
     }
   }
@@ -149,6 +168,52 @@ export class AssetManager {
       return slots.headNormal.img;
     }
     return null;
+  }
+
+  /**
+   * Fallback inteligente para headWin (tela de vitória pós-luta):
+   * 1. Usa headWin se carregado.
+   * 2. Reutiliza headSelect se carregado.
+   * 3. Reutiliza headNormal se carregado.
+   * 4. Caso contrário, retorna null para o placeholder vetorial.
+   */
+  public getHeadWin(fighterId: string): HTMLImageElement | null {
+    const slots = this.byFighterId.get(fighterId);
+    if (!slots) return null;
+    if (slots.headWin.loaded && slots.headWin.img) {
+      return slots.headWin.img;
+    }
+    if (slots.headSelect.loaded && slots.headSelect.img) {
+      return slots.headSelect.img;
+    }
+    if (slots.headNormal.loaded && slots.headNormal.img) {
+      return slots.headNormal.img;
+    }
+    return null;
+  }
+
+  /**
+   * Fallback inteligente para headLose (tela de derrota pós-luta):
+   * 1. Usa headLose se carregado.
+   * 2. Reutiliza headHit se carregado.
+   * 3. Reutiliza headNormal com shouldDesaturate=true (tons cinza/dessaturados).
+   * 4. Caso contrário, retorna null com shouldDesaturate=true para o placeholder vetorial.
+   */
+  public getHeadLose(fighterId: string): ResolvedHeadLose {
+    const slots = this.byFighterId.get(fighterId);
+    if (!slots) {
+      return { img: null, shouldDesaturate: true };
+    }
+    if (slots.headLose.loaded && slots.headLose.img) {
+      return { img: slots.headLose.img, shouldDesaturate: false };
+    }
+    if (slots.headHit.loaded && slots.headHit.img) {
+      return { img: slots.headHit.img, shouldDesaturate: false };
+    }
+    if (slots.headNormal.loaded && slots.headNormal.img) {
+      return { img: slots.headNormal.img, shouldDesaturate: true };
+    }
+    return { img: null, shouldDesaturate: true };
   }
 
   public getArmSprite(fighterId: string): HTMLImageElement | null {

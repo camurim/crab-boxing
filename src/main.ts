@@ -17,18 +17,23 @@ import {
 import {
   DEFAULT_FIGHTER_PROFILES,
   DEFAULT_SPECIAL_CONFIG,
+  DEFAULT_WIN_QUOTES,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   createInitialGameState,
+  getFighterWinQuotes,
   stepGame,
   type FighterInput,
   type FighterProfile,
   type GameState,
+  type PostFightMode,
+  type PostFightState,
 } from './physics';
 import {
   renderGame,
   renderLanLobby,
   renderMainMenu,
+  renderPostFightScreen,
   renderSelectScreen,
   renderTournamentBracket,
   renderTournamentPodium,
@@ -183,6 +188,10 @@ function isOptionalString(val: unknown): boolean {
   return val === undefined || typeof val === 'string';
 }
 
+function isOptionalStringArray(val: unknown): boolean {
+  return val === undefined || (Array.isArray(val) && val.every((item) => typeof item === 'string'));
+}
+
 function isValidFighterProfile(raw: unknown): raw is FighterProfile {
   if (!raw || typeof raw !== 'object') return false;
   const obj = raw as Record<string, unknown>;
@@ -195,7 +204,10 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     isOptionalString(obj.headHit) &&
     isOptionalString(obj.headSelect) &&
     isOptionalString(obj.headHud) &&
+    isOptionalString(obj.headWin) &&
+    isOptionalString(obj.headLose) &&
     isOptionalString(obj.armSprite) &&
+    isOptionalStringArray(obj.winQuotes) &&
     Boolean(vs) &&
     typeof vs === 'object' &&
     typeof vs.skinColor === 'string' &&
@@ -223,6 +235,8 @@ async function loadFightersRoster(): Promise<FighterProfile[]> {
       const valid = data.filter(isValidFighterProfile).map((f) => ({
         ...f,
         special: f.special ?? DEFAULT_SPECIAL_CONFIG,
+        winQuotes:
+          f.winQuotes && f.winQuotes.length > 0 ? f.winQuotes : [...DEFAULT_WIN_QUOTES],
       }));
       if (valid.length >= 2) {
         return valid;
@@ -271,6 +285,7 @@ type ScreenMode =
   | 'lan_lobby'
   | 'select'
   | 'match'
+  | 'post_fight'
   | 'tournament_setup'
   | 'tournament_bracket'
   | 'tournament_vs'
@@ -607,6 +622,18 @@ function bootstrap(): void {
         }
         break;
 
+      case 'tournament_post_fight':
+        if (role === 'client') {
+          postFightState = {
+            ...msg.postFight,
+            mode: 'tournament_lan_client',
+            animTime: 0,
+          };
+          screen = 'post_fight';
+          audio.playVictoryTheme(postFightState.winnerId === 0);
+        }
+        break;
+
       case 'tournament_player_input':
         if (role === 'host' && msg.peerId) {
           const prev = tournamentRemoteInputs.get(msg.peerId) ?? {
@@ -770,7 +797,124 @@ function bootstrap(): void {
     }
   };
 
+  let postFightState: PostFightState | null = null;
+
+  const finalizeTournamentPostFight = (): void => {
+    if (!activeTournamentMatchId) {
+      postFightState = null;
+      screen = tournamentState.phase === 'champion' ? 'tournament_podium' : 'tournament_bracket';
+      return;
+    }
+    const [f1, f2] = state.fighters;
+    const winnerSlot: 1 | 2 = state.winnerId === 2 ? 2 : 1;
+    const endedByKo = state.winReason === 'ko';
+    recordTournamentMatchResult(
+      tournamentState,
+      activeTournamentMatchId,
+      winnerSlot,
+      f1.score,
+      f2.score,
+      endedByKo
+    );
+    activeTournamentMatchId = null;
+    activeMatchIsGrandFinal = false;
+    grandFinalBannerTimer = 0;
+    postFightState = null;
+
+    if (tournamentState.phase === 'champion') {
+      screen = 'tournament_podium';
+      audio.playChampionFanfare();
+    } else {
+      screen = 'tournament_bracket';
+    }
+    broadcastTournamentSync();
+  };
+
+  const enterPostFightFromMatch = (): void => {
+    const [f1, f2] = state.fighters;
+    const winnerId = state.winnerId;
+    const winReason = state.winReason ?? (state.status === 'ko' ? 'ko' : winnerId === 0 ? 'draw' : 'points');
+    const winnerProfile = winnerId === 2 ? f2.profile : f1.profile;
+    const quotes = getFighterWinQuotes(winnerProfile);
+    const quote = quotes[Math.floor(Math.random() * quotes.length)] ?? DEFAULT_WIN_QUOTES[0];
+
+    let p1Label = 'P1';
+    let p2Label = selectState.mode === '1p_cpu' ? 'CPU' : 'P2';
+    let pfMode: PostFightMode = selectState.mode === 'lan_host' ? 'lan_host' : 'local';
+
+    if (activeTournamentMatchId) {
+      const m = findMatchById(tournamentState.rounds, activeTournamentMatchId);
+      if (m?.playerA) p1Label = m.playerA.name;
+      if (m?.playerB) p2Label = m.playerB.name;
+      pfMode = tournamentState.mode === 'lan_host' ? 'tournament_lan_host' : 'tournament_local';
+    }
+
+    postFightState = {
+      winnerId,
+      winReason,
+      p1: {
+        fighterId: f1.profile.id,
+        name: f1.name,
+        playerLabel: p1Label,
+        score: f1.score,
+        lightHits: f1.lightHits,
+        heavyHits: f1.heavyHits,
+        specialHits: f1.specialHits,
+      },
+      p2: {
+        fighterId: f2.profile.id,
+        name: f2.name,
+        playerLabel: p2Label,
+        score: f2.score,
+        lightHits: f2.lightHits,
+        heavyHits: f2.heavyHits,
+        specialHits: f2.specialHits,
+      },
+      quote,
+      animTime: 0,
+      selectedOption: 0,
+      mode: pfMode,
+      isGrandFinal: activeMatchIsGrandFinal,
+      tournamentAutoAdvanceTimer: 6.0,
+    };
+
+    screen = 'post_fight';
+    audio.playVictoryTheme(winnerId === 0);
+
+    if (pfMode === 'lan_host') {
+      lanSession.send({ type: 'post_fight_sync', postFight: postFightState });
+    } else if (pfMode === 'tournament_lan_host') {
+      tournamentLan.send({ type: 'tournament_post_fight', postFight: postFightState });
+    }
+  };
+
+  const confirmPostFightOption = (): void => {
+    if (!postFightState) return;
+    if (postFightState.mode === 'tournament_local' || postFightState.mode === 'tournament_lan_host') {
+      audio.playUiConfirm(true);
+      finalizeTournamentPostFight();
+      return;
+    }
+    if (postFightState.mode === 'lan_client' || postFightState.mode === 'tournament_lan_client') {
+      return;
+    }
+    audio.playUiConfirm(true);
+    if (postFightState.selectedOption === 0) {
+      startMatch();
+    } else if (postFightState.selectedOption === 1) {
+      if (postFightState.mode === 'lan_host') {
+        lanSession.send({ type: 'back_to_select' });
+        openSelectScreen('lan_host');
+      } else {
+        openSelectScreen(selectState.mode);
+      }
+    } else {
+      openMenu();
+    }
+  };
+
   const startMatch = (): void => {
+    postFightState = null;
     state = createInitialGameState(getSelectedProfiles());
     cpuController = createCpuController(selectState.difficulty);
     p1PunchQueued = false;
@@ -877,6 +1021,18 @@ function bootstrap(): void {
         if (role === 'client' && screen === 'match') {
           state = msg.state;
           audio.playEvents(state.events);
+        }
+        break;
+
+      case 'post_fight_sync':
+        if (role === 'client') {
+          postFightState = {
+            ...msg.postFight,
+            mode: 'lan_client',
+            animTime: 0,
+          };
+          screen = 'post_fight';
+          audio.playVictoryTheme(postFightState.winnerId === 0);
         }
         break;
     }
@@ -1527,6 +1683,55 @@ function bootstrap(): void {
     }
 
     // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // 3.5. TELA PÓS-LUTA (VICTORY / DEFEAT - STREET FIGHTER II)
+    // ------------------------------------------------------------------
+    if (screen === 'post_fight' && postFightState) {
+      if (event.code === 'Escape') {
+        if (postFightState.mode === 'tournament_local' || postFightState.mode === 'tournament_lan_host') {
+          finalizeTournamentPostFight();
+        } else if (postFightState.mode === 'tournament_lan_client') {
+          openMenu();
+        } else if (postFightState.mode === 'lan_host') {
+          lanSession.send({ type: 'back_to_select' });
+          openSelectScreen('lan_host');
+        } else if (postFightState.mode === 'lan_client') {
+          openLanLobby(null);
+        } else {
+          openSelectScreen(selectState.mode);
+        }
+        return;
+      }
+
+      if (
+        (postFightState.mode === 'local' || postFightState.mode === 'lan_host') &&
+        event.code === 'KeyR'
+      ) {
+        audio.playUiConfirm(true);
+        startMatch();
+        return;
+      }
+
+      if (postFightState.mode === 'local' || postFightState.mode === 'lan_host') {
+        if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+          postFightState.selectedOption = (postFightState.selectedOption + 2) % 3;
+          audio.playUiMove();
+          return;
+        }
+        if (event.code === 'ArrowRight' || event.code === 'KeyD') {
+          postFightState.selectedOption = (postFightState.selectedOption + 1) % 3;
+          audio.playUiMove();
+          return;
+        }
+      }
+
+      if (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter') {
+        confirmPostFightOption();
+      }
+      return;
+    }
+
+    // ------------------------------------------------------------------
     // 4. LUTA EM ANDAMENTO
     // ------------------------------------------------------------------
     if (event.code === 'Escape') {
@@ -1829,6 +2034,31 @@ function bootstrap(): void {
       return;
     }
 
+    if (screen === 'post_fight' && postFightState) {
+      if (postFightState.mode === 'local' || postFightState.mode === 'lan_host') {
+        if (pad0.leftEdge || pad1.leftEdge) {
+          postFightState.selectedOption = (postFightState.selectedOption + 2) % 3;
+          audio.playUiMove();
+        } else if (pad0.rightEdge || pad1.rightEdge) {
+          postFightState.selectedOption = (postFightState.selectedOption + 1) % 3;
+          audio.playUiMove();
+        }
+      }
+      if (pad0.confirmPressed || pad0.startPressed || pad1.confirmPressed || pad1.startPressed) {
+        confirmPostFightOption();
+      } else if (pad0.cancelPressed) {
+        if (postFightState.mode === 'local') {
+          openSelectScreen(selectState.mode);
+        } else if (postFightState.mode === 'lan_host') {
+          lanSession.send({ type: 'back_to_select' });
+          openSelectScreen('lan_host');
+        } else if (postFightState.mode === 'tournament_local' || postFightState.mode === 'tournament_lan_host') {
+          finalizeTournamentPostFight();
+        }
+      }
+      return;
+    }
+
     // Match: botões Start/Confirm no Gamepad
     if (selectState.mode !== 'lan_client' && (pad0.startPressed || pad1.startPressed)) {
       if (state.status === 'playing') state.status = 'paused';
@@ -2120,6 +2350,25 @@ function bootstrap(): void {
     } else if (screen === 'select') {
       selectState.animTime += frameDt;
       renderSelectScreen(ctx, roster, selectState, assets, { muted: audio.muted });
+    } else if (screen === 'post_fight' && postFightState) {
+      postFightState.animTime += frameDt;
+      if (
+        postFightState.mode === 'tournament_local' ||
+        postFightState.mode === 'tournament_lan_host'
+      ) {
+        postFightState.tournamentAutoAdvanceTimer -= frameDt;
+        if (postFightState.tournamentAutoAdvanceTimer <= 0) {
+          finalizeTournamentPostFight();
+        }
+      } else if (postFightState.mode === 'tournament_lan_client') {
+        postFightState.tournamentAutoAdvanceTimer = Math.max(
+          0,
+          postFightState.tournamentAutoAdvanceTimer - frameDt
+        );
+      }
+      if (screen === 'post_fight' && postFightState) {
+        renderPostFightScreen(ctx, postFightState, roster, assets, { muted: audio.muted });
+      }
     } else {
       if (grandFinalBannerTimer > 0) {
         grandFinalBannerTimer = Math.max(0, grandFinalBannerTimer - frameDt);
@@ -2202,6 +2451,22 @@ function bootstrap(): void {
           audio.playEvents(state.events);
           accumulator -= LOCAL_FIXED_DT;
         }
+      }
+
+      // Transição automática para a Tela Pós-Luta (Street Fighter II) após o ~1s de K.O. / TIME OVER
+      const isAuthoritativeHost =
+        !isTournamentLanClient && selectState.mode !== 'lan_client';
+      if (
+        isAuthoritativeHost &&
+        (state.status === 'ko' || state.status === 'timeup') &&
+        state.matchEndDelay <= 0
+      ) {
+        enterPostFightFromMatch();
+        if (postFightState) {
+          renderPostFightScreen(ctx, postFightState, roster, assets, { muted: audio.muted });
+        }
+        requestAnimationFrame(frame);
+        return;
       }
 
       const p1Tag = activeTournamentMatchId

@@ -112,6 +112,59 @@ export class ArcadeAudio {
     }
   }
 
+  /** Melodia/fanfarra sintetizada estilo arcade 16-bit para a Tela de Vitória / Derrota (SF2). */
+  public playVictoryTheme(isDraw = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (isDraw) {
+      // Tema curto de empate (tenso/equilibrado)
+      const notes = [
+        { freq: 392.0, offset: 0.0, dur: 0.14 },
+        { freq: 440.0, offset: 0.15, dur: 0.14 },
+        { freq: 392.0, offset: 0.3, dur: 0.16 },
+        { freq: 349.23, offset: 0.48, dur: 0.36 },
+      ];
+      for (const n of notes) {
+        this.tone(ctx, now + n.offset, n.freq, n.freq * 0.996, n.dur, 'triangle', 0.12);
+        this.tone(ctx, now + n.offset, n.freq * 0.5, n.freq * 0.5, n.dur, 'sine', 0.09);
+      }
+      return;
+    }
+
+    // Fanfarra 16-bit energética (lead square + baixo triangle + harmonia)
+    const lead: Array<{ freq: number; offset: number; dur: number; vol: number }> = [
+      { freq: 523.25, offset: 0.0, dur: 0.11, vol: 0.11 }, // C5
+      { freq: 587.33, offset: 0.11, dur: 0.11, vol: 0.11 }, // D5
+      { freq: 659.25, offset: 0.22, dur: 0.12, vol: 0.12 }, // E5
+      { freq: 783.99, offset: 0.34, dur: 0.22, vol: 0.14 }, // G5
+      { freq: 659.25, offset: 0.56, dur: 0.11, vol: 0.11 }, // E5
+      { freq: 783.99, offset: 0.67, dur: 0.11, vol: 0.12 }, // G5
+      { freq: 1046.5, offset: 0.78, dur: 0.55, vol: 0.15 }, // C6
+    ];
+
+    for (const n of lead) {
+      this.tone(ctx, now + n.offset, n.freq, n.freq * 0.999, n.dur, 'square', n.vol * 0.55);
+      this.tone(ctx, now + n.offset, n.freq, n.freq, n.dur, 'triangle', n.vol * 0.45);
+    }
+
+    // Linha de baixo sintetizada (C3 -> G2 -> A2 -> C3)
+    const bass: Array<{ freq: number; offset: number; dur: number }> = [
+      { freq: 130.81, offset: 0.0, dur: 0.32 },
+      { freq: 196.0, offset: 0.34, dur: 0.22 },
+      { freq: 164.81, offset: 0.56, dur: 0.22 },
+      { freq: 130.81, offset: 0.78, dur: 0.55 },
+    ];
+    for (const b of bass) {
+      this.tone(ctx, now + b.offset, b.freq, b.freq, b.dur, 'sawtooth', 0.06);
+    }
+
+    // Acorde brilhante final (E5 + G5)
+    this.tone(ctx, now + 0.78, 659.25, 659.25, 0.52, 'triangle', 0.07);
+    this.tone(ctx, now + 0.78, 783.99, 783.99, 0.52, 'triangle', 0.07);
+  }
+
   public playEvents(events: CombatEvent[]): void {
     if (this.muted || events.length === 0) return;
     const ctx = this.ensureContext();

@@ -1,4 +1,4 @@
-import type { GameState } from './physics';
+import type { GameState, PostFightState } from './physics';
 import type { BracketMatch, CampaignSummary, TournamentParticipant } from './tournament';
 
 export type LanRole = 'host' | 'client';
@@ -24,6 +24,7 @@ export type NetMessage =
     }
   | { type: 'match_start'; p1Index: number; p2Index: number }
   | { type: 'state_sync'; state: GameState }
+  | { type: 'post_fight_sync'; postFight: PostFightState }
   | { type: 'back_to_select' }
   | { type: 'client_select_action'; action: 'prev' | 'next' | 'toggle_ready' }
   | {
@@ -185,6 +186,10 @@ export type TournamentNetMessage =
   | {
       type: 'tournament_match_state';
       state: GameState;
+    }
+  | {
+      type: 'tournament_post_fight';
+      postFight: PostFightState;
     }
   | {
       type: 'tournament_player_input';

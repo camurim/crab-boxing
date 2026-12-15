@@ -79,6 +79,12 @@ export const DEFAULT_SPECIAL_CONFIG: SpecialConfig = {
   damagePoints: 8,
 };
 
+export const DEFAULT_WIN_QUOTES: readonly string[] = [
+  'Vitória merecida no ringue!',
+  'Quem manda nos punhos aqui sou eu!',
+  'Volte quando treinar mais um pouco!',
+];
+
 export interface VisualStyle {
   skinColor: string;
   hairColor: string;
@@ -98,9 +104,19 @@ export interface FighterProfile {
   headHit?: string;
   headSelect?: string;
   headHud?: string;
+  headWin?: string;
+  headLose?: string;
   armSprite?: string;
+  winQuotes?: string[];
   visualStyle: VisualStyle;
   special: SpecialConfig;
+}
+
+export function getFighterWinQuotes(profile: FighterProfile): readonly string[] {
+  if (profile.winQuotes && profile.winQuotes.length > 0) {
+    return profile.winQuotes;
+  }
+  return DEFAULT_WIN_QUOTES;
 }
 
 export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
@@ -112,6 +128,13 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/bigode_hit.png',
     headSelect: 'heads/bigode_select.png',
     headHud: 'heads/bigode_hud.png',
+    headWin: 'heads/bigode_win.png',
+    headLose: 'heads/bigode_lose.png',
+    winQuotes: [
+      'O bigode impõe respeito no ringue!',
+      'Na malandragem e na técnica, ninguém me pega!',
+      'Achou que ia escapar do Soco da Vigarice?',
+    ],
     visualStyle: {
       skinColor: '#e0a97d',
       hairColor: '#94a3b8',
@@ -137,7 +160,14 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/tete_hit.png',
     headSelect: 'heads/tete_select.png',
     headHud: 'heads/tete_hud.png',
+    headWin: 'heads/tete_win.png',
+    headLose: 'heads/tete_lose.png',
     armSprite: 'arms/tete_arm.png',
+    winQuotes: [
+      'Puro suco e disciplina! Tá pago!',
+      'Nem suou o bíceps hoje!',
+      'Treina mais pesado antes de subir no meu ringue!',
+    ],
     visualStyle: {
       skinColor: '#c68652',
       hairColor: '#2b1d14',
@@ -163,6 +193,13 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/momo_hit.png',
     headSelect: 'heads/momo_select.png',
     headHud: 'heads/momo_hud.png',
+    headWin: 'heads/momo_win.png',
+    headLose: 'heads/momo_lose.png',
+    winQuotes: [
+      'Sente o calor dessa patada!',
+      'Hoje o bicho pegou pro seu lado!',
+      'O urso acordou com fogo nas luvas!',
+    ],
     visualStyle: {
       skinColor: '#f1c9a5',
       hairColor: '#5c3a21',
@@ -188,6 +225,13 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/nando_hit.png',
     headSelect: 'heads/nando_select.png',
     headHud: 'heads/nando_hud.png',
+    headWin: 'heads/nando_win.png',
+    headLose: 'heads/nando_lose.png',
+    winQuotes: [
+      'Vitória abençoada! Pode pedir bênção!',
+      'A justiça dos punhos prevaleceu!',
+      'Na minha equipe, disciplina sempre vence!',
+    ],
     visualStyle: {
       skinColor: '#f1c9a5',
       hairColor: '#334155',
@@ -213,6 +257,13 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/murim_hit.png',
     headSelect: 'heads/murim_select.png',
     headHud: 'heads/murim_hud.png',
+    headWin: 'heads/murim_win.png',
+    headLose: 'heads/murim_lose.png',
+    winQuotes: [
+      'Fácil demais! Já vou voltar pra casa!',
+      'Bateu, levou e nem viu da onde veio!',
+      'Monstro no ringue, veloz na saída!',
+    ],
     visualStyle: {
       skinColor: '#e4a882',
       hairColor: '#3f3c3a',
@@ -238,6 +289,13 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/papai_hit.png',
     headSelect: 'heads/papai_select.png',
     headHud: 'heads/papai_hud.png',
+    headWin: 'heads/papai_win.png',
+    headLose: 'heads/papai_lose.png',
+    winQuotes: [
+      'Na base da gambiarra e da experiência, ninguém segura!',
+      'Improviso de mestre vale mais que força bruta!',
+      'Respeite o decano do ringue!',
+    ],
     visualStyle: {
       skinColor: '#e2a884',
       hairColor: '#e2e8f0',
@@ -263,6 +321,13 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     headHit: 'heads/juju_hit.png',
     headSelect: 'heads/juju_select.png',
     headHud: 'heads/juju_hud.png',
+    headWin: 'heads/juju_win.png',
+    headLose: 'heads/juju_lose.png',
+    winQuotes: [
+      'Curvem-se diante da realeza do ringue!',
+      'A coroa continua intacta e o bolso cheio!',
+      'Elegância, brilho e uma chuva de ouro!',
+    ],
     visualStyle: {
       skinColor: '#f0be97',
       hairColor: '#7a5a3a',
@@ -284,6 +349,10 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     id: 'sparring',
     name: 'Sparring',
     tagline: 'Genérico',
+    winQuotes: [
+      'Treino concluído com sucesso!',
+      'O básico bem feito nunca falha!',
+    ],
     visualStyle: {
       skinColor: '#e2e8f0',
       hairColor: '#334155',
@@ -325,6 +394,37 @@ export interface PunchState {
   wasBlocked: boolean;
 }
 
+export interface FighterMatchStats {
+  fighterId: string;
+  name: string;
+  playerLabel: string;
+  score: number;
+  lightHits: number;
+  heavyHits: number;
+  specialHits: number;
+}
+
+export type PostFightMode =
+  | 'local'
+  | 'lan_host'
+  | 'lan_client'
+  | 'tournament_local'
+  | 'tournament_lan_host'
+  | 'tournament_lan_client';
+
+export interface PostFightState {
+  winnerId: 0 | 1 | 2;
+  winReason: 'ko' | 'points' | 'draw';
+  p1: FighterMatchStats;
+  p2: FighterMatchStats;
+  quote: string;
+  animTime: number;
+  selectedOption: number;
+  mode: PostFightMode;
+  isGrandFinal: boolean;
+  tournamentAutoAdvanceTimer: number;
+}
+
 export interface Fighter {
   id: 1 | 2;
   name: string;
@@ -333,6 +433,9 @@ export interface Fighter {
   y: number;
   facing: Facing;
   score: number;
+  lightHits: number;
+  heavyHits: number;
+  specialHits: number;
   stunTimer: number;
   hitFlashTimer: number;
   knockbackVx: number;
@@ -462,6 +565,9 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     y: RING.top + RING.height * 0.5,
     facing: isP1 ? 1 : -1,
     score: 0,
+    lightHits: 0,
+    heavyHits: 0,
+    specialHits: 0,
     stunTimer: 0,
     hitFlashTimer: 0,
     knockbackVx: 0,
@@ -1019,6 +1125,7 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       const special = attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG;
       const points = Math.max(1, Math.round(special.damagePoints));
       attacker.score = Math.min(KO_SCORE, attacker.score + points);
+      attacker.specialHits += 1;
 
       defender.stunTimer = FIGHTER_CONSTANTS.specialStunDuration;
       defender.hitFlashTimer = 0.34;
@@ -1094,7 +1201,7 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         state.winnerId = attacker.id;
         state.winReason = 'ko';
         state.activeSpecialPlayerId = 0;
-        state.matchEndDelay = 0.7;
+        state.matchEndDelay = 1.05;
         state.events.push({ type: 'ko', winnerId: attacker.id });
       }
       return;
@@ -1102,6 +1209,11 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
 
     const points: 1 | 2 = attacker.punch.kind === 'short' ? 2 : 1;
     attacker.score = Math.min(KO_SCORE, attacker.score + points);
+    if (points === 2) {
+      attacker.heavyHits += 1;
+    } else {
+      attacker.lightHits += 1;
+    }
 
     // Enche o medidor de especial do atacante (+12% em 1pt, +20% em 2pts) e do defensor (+10%)
     addSpecialMeter(
@@ -1169,7 +1281,7 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       state.winnerId = attacker.id;
       state.winReason = 'ko';
       state.activeSpecialPlayerId = 0;
-      state.matchEndDelay = 0.7;
+      state.matchEndDelay = 1.05;
       state.events.push({ type: 'ko', winnerId: attacker.id });
     }
     return;
@@ -1498,7 +1610,7 @@ export function stepGame(
     state.timeRemaining = Math.max(0, state.timeRemaining - dt);
     if (state.timeRemaining <= 0) {
       state.status = 'timeup';
-      state.matchEndDelay = 0.7;
+      state.matchEndDelay = 1.05;
       if (p1.score > p2.score) {
         state.winnerId = 1;
         state.winReason = 'points';

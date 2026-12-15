@@ -10,8 +10,10 @@ import {
   getPunchExtension,
   type ArmGeometry,
   type Fighter,
+  type FighterMatchStats,
   type FighterProfile,
   type GameState,
+  type PostFightState,
   type VisualStyle,
 } from './physics';
 import {
@@ -1727,44 +1729,51 @@ function drawOverlay(
   }
 
   const [p1, p2] = state.fighters;
+  const isKo = state.status === 'ko';
+  const bannerText = isKo ? 'K.O.!' : 'TIME OVER!';
   const winnerName = state.winnerId === 1 ? p1.name.toUpperCase() : p2.name.toUpperCase();
-  const title =
+  const subText =
     state.winReason === 'ko'
-      ? `NOCAUTE! ${winnerName} VENCEU`
+      ? `${winnerName} NOCAUTEOU!`
       : state.winReason === 'draw'
-        ? options.tournamentMatch
-          ? `EMPATE · ${p1.name.toUpperCase()} AVANÇA`
-          : 'EMPATE!'
-        : `${winnerName} VENCEU POR PONTOS`;
+        ? 'PLACAR EMPATADO!'
+        : `${winnerName} VENCE POR PONTOS!`;
 
-  const titleColor =
-    state.winnerId === 1 ? '#38bdf8' : state.winnerId === 2 ? '#ff8a6b' : '#ffd166';
+  // Flash dramático estilo arcade durante a transição (~1s) antes da Tela Pós-Luta
+  const pop = 1 + Math.min(0.22, state.matchEndDelay * 0.22);
 
-  ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = titleColor;
-  ctx.fillText(title, cx, cy - 52);
+  ctx.save();
+  ctx.translate(cx, cy - 10);
+  ctx.scale(pop, pop);
 
-  ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillText(`${p1.name}  ${p1.score}  ×  ${p2.score}  ${p2.name}`, cx, cy - 2);
+  const stripGrad = ctx.createLinearGradient(-WORLD_WIDTH / 2, 0, WORLD_WIDTH / 2, 0);
+  stripGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+  stripGrad.addColorStop(0.18, isKo ? 'rgba(185, 28, 28, 0.94)' : 'rgba(14, 116, 144, 0.94)');
+  stripGrad.addColorStop(0.82, isKo ? 'rgba(185, 28, 28, 0.94)' : 'rgba(14, 116, 144, 0.94)');
+  stripGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = stripGrad;
+  ctx.fillRect(-WORLD_WIDTH / 2, -56, WORLD_WIDTH, 112);
 
-  ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#cbd5e1';
-  const promptText =
-    state.matchEndDelay > 0
-      ? 'Aguarde...'
-      : options.tournamentMatch
-        ? 'Espaço / Enter: registrar resultado e avançar nas chaves'
-        : 'R / Espaço / Enter: revanche imediata';
-  ctx.fillText(promptText, cx, cy + 48);
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-WORLD_WIDTH / 2, -56);
+  ctx.lineTo(WORLD_WIDTH / 2, -56);
+  ctx.moveTo(-WORLD_WIDTH / 2, 56);
+  ctx.lineTo(WORLD_WIDTH / 2, 56);
+  ctx.stroke();
 
-  ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText(
-    options.tournamentMatch ? 'Esc: voltar às chaves' : 'Esc: voltar à seleção de lutadores',
-    cx,
-    cy + 76
-  );
+  ctx.font = '900 62px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#090e14';
+  ctx.strokeText(bannerText, 0, -6);
+  ctx.fillStyle = isKo ? '#ffd166' : '#f8fafc';
+  ctx.fillText(bannerText, 0, -6);
+
+  ctx.font = '800 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText(subText, 0, 36);
+  ctx.restore();
 
   ctx.restore();
 }
@@ -1938,6 +1947,9 @@ function createPreviewFighter(
     y: bobY,
     facing: id === 1 ? 1 : -1,
     score: 0,
+    lightHits: 0,
+    heavyHits: 0,
+    specialHits: 0,
     stunTimer: 0,
     hitFlashTimer: 0,
     knockbackVx: 0,
@@ -3678,6 +3690,589 @@ export function renderTournamentVs(
         : '👁 Você assistirá esta luta como ESPECTADOR ao vivo...',
       WORLD_WIDTH / 2,
       496
+    );
+  }
+
+  ctx.restore();
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+      if (lines.length >= maxLines - 1) {
+        break;
+      }
+    }
+  }
+  if (current) {
+    lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
+function drawPostFightPortrait(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  profile: FighterProfile | undefined,
+  x: number,
+  y: number,
+  size: number,
+  options: {
+    borderColor: string;
+    bgTop: string;
+    bgBottom: string;
+    desaturate?: boolean;
+    stunned?: boolean;
+    facing?: 1 | -1;
+  }
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, size, size, 10);
+  const bgGrad = ctx.createLinearGradient(x, y, x, y + size);
+  bgGrad.addColorStop(0, options.bgTop);
+  bgGrad.addColorStop(1, options.bgBottom);
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+  ctx.clip();
+
+  if (img) {
+    ctx.save();
+    if (options.desaturate) {
+      ctx.filter = 'grayscale(88%) brightness(0.76)';
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+    const drawW = img.naturalWidth * scale;
+    const drawH = img.naturalHeight * scale;
+    ctx.drawImage(img, x + (size - drawW) / 2, y + (size - drawH) / 2, drawW, drawH);
+    ctx.restore();
+  } else if (profile) {
+    ctx.save();
+    if (options.desaturate) {
+      ctx.filter = 'grayscale(88%) brightness(0.76)';
+    }
+    const scale = (size * 0.34) / VISUAL_HEAD_RADIUS;
+    ctx.translate(x + size / 2, y + size / 2 + 2);
+    ctx.scale(scale, scale);
+    drawProceduralHead(
+      ctx,
+      0,
+      0,
+      options.facing ?? 1,
+      profile,
+      false,
+      Boolean(options.stunned)
+    );
+    ctx.restore();
+  }
+
+  if (options.desaturate) {
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.24)';
+    ctx.fillRect(x, y, size, size);
+  }
+
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = options.borderColor;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, size, size, 10);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function renderPostFightScreen(
+  ctx: CanvasRenderingContext2D,
+  postFight: PostFightState,
+  roster: readonly FighterProfile[],
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const findProfile = (fighterId: string): FighterProfile | undefined =>
+    roster.find((p) => p.id === fighterId);
+
+  const p1Profile = findProfile(postFight.p1.fighterId);
+  const p2Profile = findProfile(postFight.p2.fighterId);
+  const isDraw = postFight.winnerId === 0;
+  const winnerStats: FighterMatchStats = postFight.winnerId === 2 ? postFight.p2 : postFight.p1;
+  const loserStats: FighterMatchStats = postFight.winnerId === 2 ? postFight.p1 : postFight.p2;
+  const winnerProfile = findProfile(winnerStats.fighterId);
+  const loserProfile = findProfile(loserStats.fighterId);
+
+  ctx.save();
+
+  // 1. Fundo estilo arcade SF2 escuro com feixes de luz dramáticos
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#070b14');
+  bg.addColorStop(0.5, '#0f172a');
+  bg.addColorStop(1, '#090d16');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Feixes de luz diagonais destacando o lado do vencedor (ou centro no empate)
+  ctx.save();
+  const beamOriginX = isDraw ? WORLD_WIDTH / 2 : 250;
+  const beamOriginY = 190;
+  const pulse = 0.08 + Math.sin(postFight.animTime * 2.8) * 0.025;
+  for (let i = 0; i < 8; i++) {
+    const baseAngle = (i / 8) * Math.PI * 2 + postFight.animTime * 0.14;
+    ctx.beginPath();
+    ctx.moveTo(beamOriginX, beamOriginY);
+    ctx.lineTo(
+      beamOriginX + Math.cos(baseAngle) * 520,
+      beamOriginY + Math.sin(baseAngle) * 520
+    );
+    ctx.lineTo(
+      beamOriginX + Math.cos(baseAngle + 0.18) * 520,
+      beamOriginY + Math.sin(baseAngle + 0.18) * 520
+    );
+    ctx.closePath();
+    ctx.fillStyle = isDraw
+      ? `rgba(250, 204, 21, ${pulse * 0.7})`
+      : `rgba(255, 209, 102, ${pulse})`;
+    ctx.fill();
+  }
+
+  // Vinheta avermelhada discreta no lado do derrotado
+  if (!isDraw) {
+    const loseGlow = ctx.createRadialGradient(640, 210, 20, 640, 210, 240);
+    loseGlow.addColorStop(0, 'rgba(185, 28, 28, 0.22)');
+    loseGlow.addColorStop(1, 'rgba(185, 28, 28, 0)');
+    ctx.fillStyle = loseGlow;
+    ctx.fillRect(420, 40, 380, 340);
+  }
+  ctx.restore();
+
+  // Scanlines sutis estilo arcade 16-bit
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+  for (let y = 0; y < WORLD_HEIGHT; y += 4) {
+    ctx.fillRect(0, y, WORLD_WIDTH, 1);
+  }
+
+  // Moldura externa
+  ctx.strokeStyle = isDraw ? '#eab308' : '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(14, 14, WORLD_WIDTH - 28, WORLD_HEIGHT - 28);
+
+  // Indicador discreto de som no canto superior direito
+  ctx.save();
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#64748b' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 24, 30);
+  ctx.restore();
+
+  // 2. Cabeçalho superior
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const methodLabel =
+    postFight.winReason === 'ko'
+      ? 'POR NOCAUTE (K.O.)'
+      : postFight.winReason === 'draw'
+        ? 'TEMPO ESGOTADO · PLACAR IGUAL'
+        : 'POR DECISÃO DE PONTOS';
+
+  if (isDraw) {
+    ctx.font = '900 30px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#090e14';
+    ctx.strokeText('EMPATE! (DRAW GAME)', WORLD_WIDTH / 2, 42);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('EMPATE! (DRAW GAME)', WORLD_WIDTH / 2, 42);
+  } else {
+    const headerTitle = postFight.isGrandFinal
+      ? '🏆 FIM DA GRANDE FINAL!'
+      : `${winnerStats.name.toUpperCase()} VENCEU!`;
+    ctx.font = '900 28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#090e14';
+    ctx.strokeText(headerTitle, WORLD_WIDTH / 2, 38);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(headerTitle, WORLD_WIDTH / 2, 38);
+  }
+
+  // Pílula do método de vitória
+  const pillW = 280;
+  const pillH = 22;
+  ctx.fillStyle =
+    postFight.winReason === 'ko'
+      ? 'rgba(220, 38, 38, 0.85)'
+      : postFight.winReason === 'draw'
+        ? 'rgba(202, 138, 4, 0.85)'
+        : 'rgba(2, 132, 199, 0.85)';
+  ctx.beginPath();
+  ctx.roundRect(WORLD_WIDTH / 2 - pillW / 2, 57, pillW, pillH, 11);
+  ctx.fill();
+  ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(methodLabel, WORLD_WIDTH / 2, 68);
+
+  // 3. Área Principal (Vencedor x Perdedor ou Empate)
+  if (isDraw) {
+    const drawSide = (
+      x: number,
+      stats: FighterMatchStats,
+      profile: FighterProfile | undefined,
+      facing: 1 | -1
+    ): void => {
+      const cardW = 344;
+      const cardH = 226;
+      const cardY = 92;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = '#ca8a04';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(x, cardY, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      const loseRes = assets.getHeadLose(stats.fighterId);
+      drawPostFightPortrait(ctx, loseRes.img, profile, x + (cardW - 138) / 2, cardY + 26, 138, {
+        borderColor: '#eab308',
+        bgTop: '#1e293b',
+        bgBottom: '#0f172a',
+        desaturate: loseRes.shouldDesaturate,
+        stunned: true,
+        facing,
+      });
+
+      ctx.font = '900 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`${stats.name.toUpperCase()} (${stats.playerLabel})`, x + cardW / 2, cardY + 186);
+
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText('NINGUÉM CEDEU NO RINGUE!', x + cardW / 2, cardY + 208);
+    };
+
+    drawSide(38, postFight.p1, p1Profile, 1);
+    drawSide(WORLD_WIDTH - 38 - 344, postFight.p2, p2Profile, -1);
+  } else {
+    // --- LADO DO VENCEDOR (Destaque Maior à esquerda) ---
+    const winX = 30;
+    const winY = 90;
+    const winW = 456;
+    const winH = 232;
+
+    const glowAlpha = 0.25 + Math.sin(postFight.animTime * 5) * 0.1;
+    ctx.save();
+    ctx.shadowColor = `rgba(255, 209, 102, ${glowAlpha + 0.35})`;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(winX, winY, winW, winH, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Selo "VENCEDOR!"
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.roundRect(winX + 16, winY - 12, 166, 24, 6);
+    ctx.fill();
+    ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#1e1b08';
+    ctx.fillText('★  VENCEDOR!  ★', winX + 99, winY);
+
+    // Retrato grande headWin (com fallback headSelect -> headNormal -> vetorial)
+    const winImg = assets.getHeadWin(winnerStats.fighterId);
+    const winPortraitSize = 166;
+    drawPostFightPortrait(
+      ctx,
+      winImg,
+      winnerProfile,
+      winX + 16,
+      winY + 34,
+      winPortraitSize,
+      {
+        borderColor: '#ffd166',
+        bgTop: '#1e293b',
+        bgBottom: '#0f172a',
+        facing: 1,
+      }
+    );
+
+    // Caixa de diálogo estilo Street Fighter II ao lado do retrato
+    const dlgX = winX + 196;
+    const dlgY = winY + 26;
+    const dlgW = winW - 212;
+    const dlgH = 184;
+
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(dlgX, dlgY, dlgW, dlgH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(winnerStats.name.toUpperCase(), dlgX + 14, dlgY + 24);
+
+    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#7dd3fc';
+    const winTag = winnerProfile?.tagline ? ` · ${winnerProfile.tagline.toUpperCase()}` : '';
+    ctx.fillText(`${winnerStats.playerLabel}${winTag}`, dlgX + 14, dlgY + 42);
+
+    // Linha divisória da caixa de diálogo
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(dlgX + 12, dlgY + 56);
+    ctx.lineTo(dlgX + dlgW - 12, dlgY + 56);
+    ctx.stroke();
+
+    // Frase de vitória com efeito typewriter rápido (~44 caracteres/segundo)
+    const fullQuote = `"${postFight.quote}"`;
+    const revealedChars = Math.min(fullQuote.length, Math.floor(postFight.animTime * 44));
+    const isTyping = revealedChars < fullQuote.length;
+    const cursor = isTyping || Math.floor(postFight.animTime * 3) % 2 === 0 ? '▌' : '';
+    const displayQuote = fullQuote.slice(0, revealedChars) + (isTyping ? '▌' : cursor);
+
+    ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#f8fafc';
+    const quoteLines = wrapCanvasText(ctx, displayQuote, dlgW - 28, 5);
+    for (let i = 0; i < quoteLines.length; i++) {
+      ctx.fillText(quoteLines[i], dlgX + 14, dlgY + 78 + i * 21);
+    }
+
+    // --- LADO DO PERDEDOR (Menor e Sombreado à direita) ---
+    const loseX = 506;
+    const loseY = 108;
+    const loseW = 264;
+    const loseH = 204;
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(24, 12, 16, 0.88)';
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(loseX, loseY, loseW, loseH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Selo "DERROTADO"
+    ctx.fillStyle = '#991b1b';
+    ctx.beginPath();
+    ctx.roundRect(loseX + loseW / 2 - 66, loseY - 11, 132, 22, 6);
+    ctx.fill();
+    ctx.font = '900 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#fecaca';
+    ctx.fillText('DERROTADO', loseX + loseW / 2, loseY);
+
+    // Retrato headLose (com fallback headHit -> headNormal dessaturado -> vetorial)
+    const loseRes = assets.getHeadLose(loserStats.fighterId);
+    const losePortraitSize = 128;
+    drawPostFightPortrait(
+      ctx,
+      loseRes.img,
+      loserProfile,
+      loseX + (loseW - losePortraitSize) / 2,
+      loseY + 24,
+      losePortraitSize,
+      {
+        borderColor: '#7f1d1d',
+        bgTop: '#1f1215',
+        bgBottom: '#0c080a',
+        desaturate: loseRes.shouldDesaturate,
+        stunned: true,
+        facing: -1,
+      }
+    );
+
+    ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText(loserStats.name.toUpperCase(), loseX + loseW / 2, loseY + 170);
+
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(`${loserStats.playerLabel} · ${loserStats.score} pts`, loseX + loseW / 2, loseY + 188);
+  }
+
+  // 4. Painel de Resumo da Luta (Placar Final + Contagem de Golpes 1pt, 2pts e Especiais)
+  const statX = 30;
+  const statY = 336;
+  const statW = WORLD_WIDTH - 60;
+  const statH = 112;
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(statX, statY, statW, statH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  // Placar central
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#38bdf8';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${postFight.p1.name.toUpperCase()} (${postFight.p1.playerLabel})`, WORLD_WIDTH / 2 - 68, statY + 28);
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 26px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`${postFight.p1.score}  ×  ${postFight.p2.score}`, WORLD_WIDTH / 2, statY + 28);
+
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#fb923c';
+  ctx.textAlign = 'left';
+  ctx.fillText(`(${postFight.p2.playerLabel}) ${postFight.p2.name.toUpperCase()}`, WORLD_WIDTH / 2 + 68, statY + 28);
+
+  // Divisória
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.8)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(statX + 16, statY + 50);
+  ctx.lineTo(statX + statW - 16, statY + 50);
+  ctx.stroke();
+
+  // Estatísticas de golpes por lado
+  const drawStatGroup = (
+    centerX: number,
+    stats: FighterMatchStats,
+    accent: string
+  ): void => {
+    const cols: Array<{ label: string; value: number; color: string }> = [
+      { label: 'GOLPES 1 PT', value: stats.lightHits, color: '#e2e8f0' },
+      { label: 'GOLPES 2 PTS', value: stats.heavyHits, color: '#ffd166' },
+      { label: 'ESPECIAIS', value: stats.specialHits, color: accent },
+    ];
+    const spacing = 108;
+    ctx.textAlign = 'center';
+    for (let i = 0; i < cols.length; i++) {
+      const cx = centerX + (i - 1) * spacing;
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(cols[i].label, cx, statY + 68);
+
+      ctx.font = '900 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = cols[i].color;
+      ctx.fillText(String(cols[i].value), cx, statY + 91);
+    }
+  };
+
+  drawStatGroup(statX + statW * 0.25, postFight.p1, '#38bdf8');
+  drawStatGroup(statX + statW * 0.75, postFight.p2, '#fb923c');
+
+  // Separador vertical central das estatísticas
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.8)';
+  ctx.beginPath();
+  ctx.moveTo(WORLD_WIDTH / 2, statY + 56);
+  ctx.lineTo(WORLD_WIDTH / 2, statY + statH - 10);
+  ctx.stroke();
+
+  // 5. Rodapé: Botões navegáveis ou contagem regressiva do Campeonato
+  ctx.textAlign = 'center';
+  const isTournament =
+    postFight.mode === 'tournament_local' ||
+    postFight.mode === 'tournament_lan_host' ||
+    postFight.mode === 'tournament_lan_client';
+
+  if (isTournament) {
+    const secs = Math.max(0, Math.ceil(postFight.tournamentAutoAdvanceTimer));
+    const destLabel = postFight.isGrandFinal ? 'o PÓDIO' : 'as CHAVES';
+
+    const btnW = 520;
+    const btnH = 42;
+    const bx = WORLD_WIDTH / 2 - btnW / 2;
+    const by = 468;
+
+    ctx.fillStyle = postFight.mode === 'tournament_lan_client' ? '#1e293b' : '#4ade80';
+    ctx.strokeStyle = postFight.mode === 'tournament_lan_client' ? '#475569' : '#86efac';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, btnW, btnH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '900 14.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = postFight.mode === 'tournament_lan_client' ? '#e2e8f0' : '#052e16';
+    ctx.fillText(
+      postFight.mode === 'tournament_lan_client'
+        ? `Aguardando Host avançar para ${destLabel}... (${secs}s)`
+        : `[ESPAÇO / ENTER] AVANÇAR PARA ${destLabel.toUpperCase()} (${secs}s)`,
+      WORLD_WIDTH / 2,
+      by + btnH / 2
+    );
+  } else if (postFight.mode === 'lan_client') {
+    const boxW = 540;
+    const boxH = 42;
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(WORLD_WIDTH / 2 - boxW / 2, 468, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillText(
+      'Aguardando Host iniciar Revanche ou voltar à Seleção... (Esc para sair)',
+      WORLD_WIDTH / 2,
+      489
+    );
+  } else {
+    const buttons =
+      postFight.mode === 'lan_host'
+        ? ['REVANCHE', 'VOLTAR À SELEÇÃO', 'MENU PRINCIPAL']
+        : ['REVANCHE', 'TROCAR LUTADORES', 'MENU PRINCIPAL'];
+
+    const btnW = 226;
+    const btnH = 42;
+    const gap = 18;
+    const totalW = buttons.length * btnW + (buttons.length - 1) * gap;
+    const startX = (WORLD_WIDTH - totalW) / 2;
+    const btnY = 464;
+
+    for (let i = 0; i < buttons.length; i++) {
+      const bx = startX + i * (btnW + gap);
+      const selected = postFight.selectedOption === i;
+
+      ctx.fillStyle = selected ? '#ffd166' : 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = selected ? '#ffffff' : '#475569';
+      ctx.lineWidth = selected ? 3 : 2;
+      ctx.beginPath();
+      ctx.roundRect(bx, btnY, btnW, btnH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '900 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = selected ? '#0f172a' : '#e2e8f0';
+      ctx.fillText(selected ? `▸ ${buttons[i]}` : buttons[i], bx + btnW / 2, btnY + btnH / 2);
+    }
+
+    ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(
+      '← → / A D navegar · Espaço / Enter / Gamepad confirmar · R revanche rápida · M som',
+      WORLD_WIDTH / 2,
+      528
     );
   }
 
