@@ -1,4 +1,5 @@
 import {
+  CPU_DIFFICULTIES,
   computeCpuInput,
   createCpuController,
   type CpuControllerState,
@@ -291,8 +292,10 @@ type ScreenMode =
   | 'tournament_vs'
   | 'tournament_podium';
 
-function toggleDifficulty(current: CpuDifficulty): CpuDifficulty {
-  return current === 'amador' ? 'profissional' : 'amador';
+function cycleDifficulty(current: CpuDifficulty, delta: number): CpuDifficulty {
+  const idx = CPU_DIFFICULTIES.indexOf(current);
+  const next = (idx + delta + CPU_DIFFICULTIES.length) % CPU_DIFFICULTIES.length;
+  return CPU_DIFFICULTIES[next];
 }
 
 function cycleTournamentSubmode(current: TournamentMode, delta: number): TournamentMode {
@@ -384,7 +387,7 @@ function bootstrap(): void {
 
   const menuState: MainMenuState = {
     selectedIndex: 0,
-    difficulty: 'amador',
+    difficulty: 'iniciante',
     tournamentSubmode: 'local',
     noticeText: null,
     noticeTimer: 0,
@@ -422,7 +425,7 @@ function bootstrap(): void {
 
   const selectState: SelectScreenState = {
     mode: '1p_cpu',
-    difficulty: 'amador',
+    difficulty: 'iniciante',
     p1Index: 0,
     p2Index: Math.min(1, roster.length - 1),
     p1Ready: false,
@@ -1182,7 +1185,8 @@ function bootstrap(): void {
           event.code === 'KeyA' ||
           event.code === 'KeyD')
       ) {
-        menuState.difficulty = toggleDifficulty(menuState.difficulty);
+        const delta = event.code === 'ArrowLeft' || event.code === 'KeyA' ? -1 : 1;
+        menuState.difficulty = cycleDifficulty(menuState.difficulty, delta);
         audio.playUiMove();
         return;
       }
@@ -1623,7 +1627,8 @@ function bootstrap(): void {
             return;
           }
           if (toggleDiff) {
-            selectState.difficulty = toggleDifficulty(selectState.difficulty);
+            const delta = event.code === 'KeyW' || event.code === 'ArrowUp' ? -1 : 1;
+            selectState.difficulty = cycleDifficulty(selectState.difficulty, delta);
             menuState.difficulty = selectState.difficulty;
             audio.playUiMove();
             return;
@@ -1860,7 +1865,7 @@ function bootstrap(): void {
         menuState.selectedIndex = (menuState.selectedIndex + 1) % MENU_ITEM_COUNT;
         audio.playUiMove();
       } else if (menuState.selectedIndex === 0 && (pad0.leftEdge || pad0.rightEdge)) {
-        menuState.difficulty = toggleDifficulty(menuState.difficulty);
+        menuState.difficulty = cycleDifficulty(menuState.difficulty, pad0.leftEdge ? -1 : 1);
         audio.playUiMove();
       } else if (menuState.selectedIndex === 3 && (pad0.leftEdge || pad0.rightEdge)) {
         menuState.tournamentSubmode = cycleTournamentSubmode(
@@ -1990,7 +1995,10 @@ function bootstrap(): void {
             selectState.p2Index = cycleIndex(selectState.p2Index, 1);
             audio.playUiMove();
           } else if (pad0.upEdge || pad0.downEdge) {
-            selectState.difficulty = toggleDifficulty(selectState.difficulty);
+            selectState.difficulty = cycleDifficulty(
+              selectState.difficulty,
+              pad0.upEdge ? -1 : 1
+            );
             menuState.difficulty = selectState.difficulty;
             audio.playUiMove();
           }
@@ -2483,7 +2491,9 @@ function bootstrap(): void {
         : selectState.mode === '1p_cpu'
           ? selectState.difficulty === 'profissional'
             ? 'CPU (PRO)'
-            : 'CPU (AMADOR)'
+            : selectState.difficulty === 'amador'
+              ? 'CPU (AMADOR)'
+              : 'CPU (INICIANTE)'
           : selectState.mode === 'lan_host' || selectState.mode === 'lan_client'
             ? 'P2 (LAN)'
             : 'P2';

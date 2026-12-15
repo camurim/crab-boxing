@@ -2009,7 +2009,13 @@ function drawPreviewPanel(
         ? 'P1 · HOST'
         : 'PLAYER 1'
       : mode === '1p_cpu'
-        ? `CPU · ${difficulty === 'profissional' ? 'PRO' : 'AMADOR'}`
+        ? `CPU · ${
+            difficulty === 'profissional'
+              ? 'PRO'
+              : difficulty === 'amador'
+                ? 'AMADOR'
+                : 'INICIANTE'
+          }`
         : mode === 'lan_host' || mode === 'lan_client'
           ? 'P2 · CLIENTE'
           : 'PLAYER 2';
@@ -2481,7 +2487,18 @@ export function renderMainMenu(
 
     if (isCpuItem) {
       const diffY = currentY + 69;
-      const isPro = menuState.difficulty === 'profissional';
+      const diffLabel =
+        menuState.difficulty === 'profissional'
+          ? 'PROFISSIONAL'
+          : menuState.difficulty === 'amador'
+            ? 'AMADOR'
+            : 'INICIANTE';
+      const diffColor =
+        menuState.difficulty === 'profissional'
+          ? '#ff6b4a'
+          : menuState.difficulty === 'amador'
+            ? '#ffd166'
+            : '#4ade80';
 
       ctx.fillStyle = '#0d1520';
       ctx.beginPath();
@@ -2489,12 +2506,8 @@ export function renderMainMenu(
       ctx.fill();
 
       ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillStyle = selected ? '#ffd166' : '#64748b';
-      ctx.fillText(
-        `◀  DIFICULDADE: ${isPro ? 'PROFISSIONAL' : 'AMADOR'}  ▶`,
-        WORLD_WIDTH / 2,
-        diffY
-      );
+      ctx.fillStyle = selected ? diffColor : '#64748b';
+      ctx.fillText(`◀  DIFICULDADE: ${diffLabel}  ▶`, WORLD_WIDTH / 2, diffY);
     }
 
     if (isTournamentItem) {

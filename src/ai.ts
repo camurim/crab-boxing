@@ -6,12 +6,20 @@ import {
   type GameState,
 } from './physics';
 
-export type CpuDifficulty = 'amador' | 'profissional';
+export type CpuDifficulty = 'iniciante' | 'amador' | 'profissional';
+
+export const CPU_DIFFICULTIES: readonly CpuDifficulty[] = [
+  'iniciante',
+  'amador',
+  'profissional',
+];
 
 interface DifficultyConfig {
   reactionInterval: number;
   punchMinInterval: number;
   punchProbability: number;
+  specialProbability: number;
+  aimOffsetRangeY: number;
   aimDeadzoneY: number;
   aimToleranceY: number;
   preferredRangeMin: number;
@@ -19,15 +27,35 @@ interface DifficultyConfig {
   retreatDurationMin: number;
   retreatDurationMax: number;
   escapeMargin: number;
+  escapeDuration: number;
   dodgeChance: number;
   strafeFrequency: number;
 }
 
 const DIFFICULTY_CONFIGS: Record<CpuDifficulty, DifficultyConfig> = {
+  iniciante: {
+    reactionInterval: 0.28,
+    punchMinInterval: 0.85,
+    punchProbability: 0.32,
+    specialProbability: 0.25,
+    aimOffsetRangeY: 18,
+    aimDeadzoneY: 18,
+    aimToleranceY: 26,
+    preferredRangeMin: 104,
+    preferredRangeMax: 152,
+    retreatDurationMin: 0.48,
+    retreatDurationMax: 0.78,
+    escapeMargin: 48,
+    escapeDuration: 0.22,
+    dodgeChance: 0.04,
+    strafeFrequency: 1.1,
+  },
   amador: {
     reactionInterval: 0.14,
     punchMinInterval: 0.42,
     punchProbability: 0.58,
+    specialProbability: 0.85,
+    aimOffsetRangeY: 8,
     aimDeadzoneY: 10,
     aimToleranceY: 20,
     preferredRangeMin: 92,
@@ -35,6 +63,7 @@ const DIFFICULTY_CONFIGS: Record<CpuDifficulty, DifficultyConfig> = {
     retreatDurationMin: 0.28,
     retreatDurationMax: 0.44,
     escapeMargin: 68,
+    escapeDuration: 0.34,
     dodgeChance: 0.2,
     strafeFrequency: 1.8,
   },
@@ -42,6 +71,8 @@ const DIFFICULTY_CONFIGS: Record<CpuDifficulty, DifficultyConfig> = {
     reactionInterval: 0.05,
     punchMinInterval: 0.17,
     punchProbability: 0.9,
+    specialProbability: 1.0,
+    aimOffsetRangeY: 2.5,
     aimDeadzoneY: 5,
     aimToleranceY: 15,
     preferredRangeMin: 74,
@@ -49,6 +80,7 @@ const DIFFICULTY_CONFIGS: Record<CpuDifficulty, DifficultyConfig> = {
     retreatDurationMin: 0.18,
     retreatDurationMax: 0.3,
     escapeMargin: 88,
+    escapeDuration: 0.42,
     dodgeChance: 0.65,
     strafeFrequency: 3.1,
   },
@@ -145,16 +177,15 @@ export function computeCpuInput(
   if (ai.reactionTimer <= 0) {
     ai.reactionTimer = config.reactionInterval;
 
-    // Pequeno ruído vertical no modo Amador para não ficar robótica
-    ai.aimOffsetY =
-      ai.difficulty === 'amador' ? (Math.random() * 2 - 1) * 8 : (Math.random() * 2 - 1) * 2.5;
+    // Ruído vertical proporcional à dificuldade para humanizar a mira da CPU
+    ai.aimOffsetY = (Math.random() * 2 - 1) * config.aimOffsetRangeY;
 
     // 1. Escape das cordas se encurralada
     if (ai.escapeTimer <= 0 && isCorneredBehind(cpu, player, config.escapeMargin)) {
       const spaceUp = cpu.y - (RING.top + FIGHTER_CONSTANTS.ropeMarginY);
       const spaceDown = RING.bottom - FIGHTER_CONSTANTS.ropeMarginY - cpu.y;
       ai.escapeDirY = spaceUp > spaceDown ? -1 : 1;
-      ai.escapeTimer = ai.difficulty === 'profissional' ? 0.42 : 0.34;
+      ai.escapeTimer = config.escapeDuration;
       ai.retreatTimer = 0;
     }
 
@@ -213,10 +244,15 @@ export function computeCpuInput(
     state.activeSpecialPlayerId === 0 &&
     !cpu.specialActive &&
     dist <= specialReach &&
-    alignedForSpecial
+    alignedForSpecial &&
+    (config.specialProbability >= 1 || ai.punchDecisionCooldown <= 0)
   ) {
-    specialPressed = true;
-    ai.punchDecisionCooldown = config.punchMinInterval;
+    if (Math.random() <= config.specialProbability) {
+      specialPressed = true;
+      ai.punchDecisionCooldown = config.punchMinInterval;
+    } else {
+      ai.punchDecisionCooldown = config.reactionInterval;
+    }
   }
 
   const maxEffectiveReach =

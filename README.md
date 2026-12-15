@@ -29,7 +29,7 @@ Reimplementação moderna e leve do clássico **Boxing (Atari 2600, 1980)** com 
 
 Ao abrir o jogo, o **Menu Inicial** oferece navegação por teclado ou controle (**Gamepad API**):
 
-- **1P vs CPU**: enfrente a IA clássica de ringue (`src/ai.ts`), com seletor de dificuldade **Amador** ou **Profissional** (alinhamento Y, "dança" de ringue, escape das cordas e uso automático do Golpe Especial).
+- **1P vs CPU**: enfrente a IA clássica de ringue (`src/ai.ts`), com seletor de dificuldade **Iniciante**, **Amador** ou **Profissional** (alinhamento Y, "dança" de ringue, escape das cordas e uso automático do Golpe Especial).
 - **2P Local**: dois jogadores no mesmo teclado ou com dois controles USB/Bluetooth.
 - **Multiplayer LAN**: jogue em rede local via WebSocket (`/ws`). O Host exibe seu IP/porta na tela (ex.: `http://192.168.1.15:8080`), roda a simulação física autoritativa a **60 Hz** e sincroniza seleção de lutadores, socos, especiais e efeitos com o Cliente (outro PC, celular ou executável na mesma rede).
 - **Modo Campeonato (Local e LAN)**:
