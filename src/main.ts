@@ -21,6 +21,7 @@ import {
   DEFAULT_WIN_QUOTES,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  cancelSpecial,
   createInitialGameState,
   getFighterWinQuotes,
   getPlayableFighters,
@@ -821,6 +822,8 @@ function bootstrap(): void {
     cpuController = createCpuController(menuState.difficulty);
 
     selectState.mode = '2p_local';
+    cancelSpecial(state.fighters[0], state);
+    cancelSpecial(state.fighters[1], state);
     state = createInitialGameState(profiles);
     p1PunchQueued = false;
     p2PunchQueued = false;
@@ -1079,6 +1082,8 @@ function bootstrap(): void {
       return;
     }
     postFightState = null;
+    cancelSpecial(state.fighters[0], state);
+    cancelSpecial(state.fighters[1], state);
     state = createInitialGameState([storyState.playerFighter, currentOpp.fighter]);
     cpuController = createStoryCpuController(storyState);
     p1PunchQueued = false;
@@ -1089,6 +1094,8 @@ function bootstrap(): void {
   };
 
   const startMatch = (): void => {
+    cancelSpecial(state.fighters[0], state);
+    cancelSpecial(state.fighters[1], state);
     postFightState = null;
     state = createInitialGameState(getSelectedProfiles());
     cpuController = createCpuController(selectState.difficulty);

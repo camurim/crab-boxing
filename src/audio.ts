@@ -370,6 +370,9 @@ export class ArcadeAudio {
             this.playLightHit(ctx);
           }
           break;
+        case 'counter_hit':
+          this.playCounterHit(ctx);
+          break;
         case 'blocked':
           this.playBlockThud(ctx);
           break;
@@ -515,6 +518,18 @@ export class ArcadeAudio {
     this.filteredNoise(ctx, now, 0.095, 'bandpass', 640, 0.9, 0.28);
     // Acento arcade marcante
     this.tone(ctx, now, 220, 72, 0.12, 'square', 0.11);
+  }
+
+  /** Efeito sonoro de Counter Hit: estalo metálico/grave + queda descendente de "quebra" do especial. */
+  private playCounterHit(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    // Estalo metálico agudo + impacto sub-grave
+    this.tone(ctx, now, 1320, 660, 0.09, 'square', 0.16);
+    this.tone(ctx, now, 160, 38, 0.2, 'sine', 0.32);
+    this.filteredNoise(ctx, now, 0.08, 'bandpass', 1450, 1.3, 0.28);
+    // Som descendente de "quebra / falha" do golpe especial interrompido
+    this.tone(ctx, now + 0.07, 680, 110, 0.34, 'sawtooth', 0.14);
+    this.tone(ctx, now + 0.11, 520, 82, 0.32, 'triangle', 0.14);
   }
 
   /** Som abafado de bloqueio ao bater nas luvas/braços. */

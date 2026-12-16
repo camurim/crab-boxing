@@ -1069,6 +1069,7 @@ function drawExpressiveHead(
   const { profile, facing } = fighter;
   const facingRight = facing === 1;
   const isStunned = fighter.stunTimer > 0;
+  const isCounterStunned = fighter.counterStunTimer > 0;
   const isHit = fighter.hitFlashTimer > 0;
 
   const punchExt = fighter.punch.active ? getPunchExtension(fighter.punch) : 0;
@@ -1086,16 +1087,18 @@ function drawExpressiveHead(
     activeSprite = assets.getHeadNormal(profile.id);
   }
 
-  // Leve vibração/oscilação quando atordoado (mais acentuada se estiver reutilizando headNormal)
+  // Leve vibração/oscilação quando atordoado (muito mais intensa durante Counter Stun!)
   let vibX = 0;
   let vibY = 0;
   if (isStunned) {
     const now = performance.now();
-    const intensity = Math.min(1, fighter.stunTimer / FIGHTER_CONSTANTS.stunDuration);
-    const boost = fallbackDazeOverlay ? 1.35 : 1.0;
-    vibX = Math.sin(now * 0.075) * 3.6 * intensity * boost;
-    vibY = Math.cos(now * 0.092) * 2.6 * intensity * boost;
-    tiltAngle += Math.sin(now * 0.06) * 0.16 * intensity * boost;
+    const intensity = isCounterStunned
+      ? Math.max(0.55, Math.min(1, fighter.counterStunTimer / FIGHTER_CONSTANTS.counterStunDuration))
+      : Math.min(1, fighter.stunTimer / FIGHTER_CONSTANTS.stunDuration);
+    const boost = isCounterStunned ? 1.65 : fallbackDazeOverlay ? 1.35 : 1.0;
+    vibX = Math.sin(now * (isCounterStunned ? 0.095 : 0.075)) * 3.6 * intensity * boost;
+    vibY = Math.cos(now * (isCounterStunned ? 0.115 : 0.092)) * 2.6 * intensity * boost;
+    tiltAngle += Math.sin(now * (isCounterStunned ? 0.085 : 0.06)) * 0.18 * intensity * boost;
   }
 
   ctx.save();
@@ -1118,40 +1121,50 @@ function drawExpressiveHead(
 
   ctx.restore();
 
-  // Flash rápido na cabeça/nariz quando atingido (ou tontura visual ao reutilizar headNormal)
+  // Flash rápido na cabeça/nariz quando atingido (branco/vermelho intenso no Counter Hit)
   if (isHit || (isStunned && fallbackDazeOverlay)) {
     const flashAlpha = isHit
-      ? Math.min(0.7, (fighter.hitFlashTimer / 0.22) * 0.7)
+      ? Math.min(0.78, (fighter.hitFlashTimer / (isCounterStunned ? 0.36 : 0.22)) * 0.78)
       : 0.25;
     ctx.save();
     ctx.globalAlpha = flashAlpha;
 
     ctx.beginPath();
-    ctx.arc(headPos.x + vibX, headPos.y + vibY, VISUAL_HEAD_RADIUS * 0.92, 0, Math.PI * 2);
-    ctx.fillStyle = isHit ? '#ffffff' : '#fde047';
+    ctx.arc(headPos.x + vibX, headPos.y + vibY, VISUAL_HEAD_RADIUS * 0.94, 0, Math.PI * 2);
+    ctx.fillStyle =
+      isHit && isCounterStunned
+        ? Math.floor(performance.now() / 45) % 2 === 0
+          ? '#ffffff'
+          : '#ff3b30'
+        : isHit
+          ? '#ffffff'
+          : '#fde047';
     ctx.fill();
 
     if (isHit) {
       ctx.beginPath();
-      ctx.arc(nosePos.x, nosePos.y, 10, 0, Math.PI * 2);
-      ctx.fillStyle = '#fef08a';
+      ctx.arc(nosePos.x, nosePos.y, isCounterStunned ? 13 : 10, 0, Math.PI * 2);
+      ctx.fillStyle = isCounterStunned ? '#ff9f1c' : '#fef08a';
       ctx.fill();
     }
     ctx.restore();
   }
 
-  // Estrelinhas girando ao redor da cabeça quando atordoado
+  // Estrelinhas girando ao redor da cabeça quando atordoado (mais estrelas e giro acelerado no Counter Stun)
   if (isStunned) {
-    const angle = performance.now() * 0.018;
-    for (let i = 0; i < 3; i++) {
-      const a = angle + (i * Math.PI * 2) / 3;
-      const sx = headPos.x + vibX + Math.cos(a) * (VISUAL_HEAD_RADIUS + 8);
-      const sy = headPos.y + vibY + Math.sin(a) * (VISUAL_HEAD_RADIUS + 8);
+    const starCount = isCounterStunned ? 5 : 3;
+    const speed = isCounterStunned ? 0.032 : 0.018;
+    const orbitR = VISUAL_HEAD_RADIUS + (isCounterStunned ? 11 : 8);
+    const angle = performance.now() * speed;
+    for (let i = 0; i < starCount; i++) {
+      const a = angle + (i * Math.PI * 2) / starCount;
+      const sx = headPos.x + vibX + Math.cos(a) * orbitR;
+      const sy = headPos.y + vibY + Math.sin(a) * orbitR;
       ctx.save();
-      drawStar(ctx, sx, sy, 5.8, 2.5, angle * 1.5);
-      ctx.fillStyle = '#ffd166';
+      drawStar(ctx, sx, sy, isCounterStunned ? 7.2 : 5.8, isCounterStunned ? 3.1 : 2.5, angle * 1.6);
+      ctx.fillStyle = isCounterStunned && i % 2 === 1 ? '#ff9f1c' : '#ffd166';
       ctx.fill();
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.5;
       ctx.strokeStyle = '#0a0f1a';
       ctx.stroke();
       ctx.restore();
@@ -1225,7 +1238,14 @@ function drawSpecialAuraEffect(
   fighter: Fighter,
   glovePos: { x: number; y: number }
 ): void {
-  if (!fighter.specialActive) return;
+  if (
+    !fighter.specialActive ||
+    fighter.stunTimer > 0 ||
+    !fighter.punch.active ||
+    fighter.punch.kind !== 'special'
+  ) {
+    return;
+  }
   const spec = fighter.profile.special;
   const color = spec?.color || '#ffd166';
   const ext = getPunchExtension(fighter.punch);
@@ -1621,15 +1641,21 @@ function drawFighter(
   ctx.ellipse(fighter.x, fighter.y + 8, VISUAL_HEAD_RADIUS + 6, VISUAL_HEAD_RADIUS + 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Efeito especial de aura/energia se o golpe especial estiver ativo
-  if (fighter.specialActive) {
+  const isSpecialVisualActive =
+    fighter.specialActive &&
+    fighter.stunTimer <= 0 &&
+    fighter.punch.active &&
+    fighter.punch.kind === 'special';
+
+  // Efeito especial de aura/energia exclusivamente enquanto o especial estiver ativo e sem stun
+  if (isSpecialVisualActive) {
     const activeGlove =
       fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
     drawSpecialAuraEffect(ctx, fighter, activeGlove);
   }
 
   // Aura pulsante ao redor das luvas quando o Especial está PRONTO (100%)
-  if (fighter.isSpecialReady && !fighter.specialActive) {
+  if (fighter.isSpecialReady && !isSpecialVisualActive && fighter.stunTimer <= 0) {
     const readyPulse = 0.35 + (Math.sin(performance.now() * 0.012) * 0.5 + 0.5) * 0.45;
     const readyColor = fighter.profile.special?.color || '#ffd166';
     ctx.save();
@@ -1644,38 +1670,39 @@ function drawFighter(
     ctx.restore();
   }
 
-  // Camada 1: Braços articulados customizáveis
+  // Camada 1: Braços articulados customizáveis (socos normais usam estritamente o visualStyle base)
   const isTopPower =
     fighter.punch.active &&
     fighter.punch.arm === 'top' &&
-    (fighter.punch.kind === 'short' || fighter.punch.kind === 'special');
+    (fighter.punch.kind === 'short' || (isSpecialVisualActive && fighter.punch.kind === 'special'));
   const isBottomPower =
     fighter.punch.active &&
     fighter.punch.arm === 'bottom' &&
-    (fighter.punch.kind === 'short' || fighter.punch.kind === 'special');
+    (fighter.punch.kind === 'short' || (isSpecialVisualActive && fighter.punch.kind === 'special'));
 
-  // Teté ("roar_heavy") e El Primo ("comeback_uppercut"): ampliam braços/luva vermelha gigante durante o especial!
+  // Teté ("roar_heavy") e El Primo ("comeback_uppercut"): ampliam braços/luva vermelha gigante APENAS durante especial ativo sem stun
   const effectiveStyle: VisualStyle =
-    fighter.specialActive && effectType === 'roar_heavy'
+    isSpecialVisualActive && effectType === 'roar_heavy'
       ? {
           ...fighter.profile.visualStyle,
-          armScale: Math.min(1.6, fighter.profile.visualStyle.armScale * 1.45),
+          armScale: Math.min(1.6, fighter.profile.visualStyle.armScale * (fighter.armScaleMultiplier || 1.45)),
           gloveColor: '#FF3B30',
         }
-      : fighter.specialActive && effectType === 'comeback_uppercut'
+      : isSpecialVisualActive && effectType === 'comeback_uppercut'
         ? {
             ...fighter.profile.visualStyle,
-            armScale: Math.min(1.65, fighter.profile.visualStyle.armScale * 1.42),
+            armScale: Math.min(1.65, fighter.profile.visualStyle.armScale * (fighter.armScaleMultiplier || 1.42)),
             gloveColor: '#D92626',
           }
         : fighter.profile.visualStyle;
 
-  // Bigode ("trickster"): finta com o braço oposto + mola gigante giratória no braço atacante
+  // Bigode ("trickster"): finta com o braço oposto + mola gigante giratória APENAS durante especial ativo sem stun
   const isTricksterTop =
-    fighter.specialActive && effectType === 'trickster' && fighter.punch.arm === 'top';
+    isSpecialVisualActive && effectType === 'trickster' && fighter.punch.arm === 'top';
   const isTricksterBottom =
-    fighter.specialActive && effectType === 'trickster' && fighter.punch.arm === 'bottom';
+    isSpecialVisualActive && effectType === 'trickster' && fighter.punch.arm === 'bottom';
 
+  ctx.save();
   if (isTricksterTop) {
     // Finta rápida com o braço inferior
     const feintArm: ArmGeometry = {
@@ -1721,6 +1748,7 @@ function drawFighter(
       isBottomPower
     );
   }
+  ctx.restore();
 
   // Camada 2: Cabeça grande e expressiva (headNormal / headHit ou fallback vetorial)
   drawExpressiveHead(ctx, fighter, geom.head, geom.nose, assets);
@@ -2063,6 +2091,43 @@ export function renderGame(
     ctx.restore();
   }
 
+  // Alerta lateral estilo arcade "COUNTER HIT!" subindo e desaparecendo em ~0.9s
+  if (state.counterHitBannerTimer > 0 && state.counterHitAttackerId !== 0) {
+    const progress = 1 - Math.min(1, state.counterHitBannerTimer / 0.92);
+    const alpha = progress < 0.7 ? 1 : Math.max(0, 1 - (progress - 0.7) / 0.3);
+    const rise = progress * 26;
+    const isP1 = state.counterHitAttackerId === 1;
+    const bx = isP1 ? 148 : WORLD_WIDTH - 148;
+    const by = HUD_HEIGHT + 54 - rise;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(bx, by);
+    const pop = progress < 0.14 ? 0.82 + (progress / 0.14) * 0.28 : 1.04;
+    ctx.scale(pop, pop);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#090e14';
+    ctx.strokeText('COUNTER HIT!', 0, 0);
+
+    const grad = ctx.createLinearGradient(0, -12, 0, 12);
+    grad.addColorStop(0, '#fef08a');
+    grad.addColorStop(0.55, '#ffd166');
+    grad.addColorStop(1, '#ff7b00');
+    ctx.fillStyle = grad;
+    ctx.fillText('COUNTER HIT!', 0, 0);
+
+    ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.lineWidth = 3.5;
+    ctx.strokeText('ESPECIAL QUEBRADO!', 0, 19);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('ESPECIAL QUEBRADO!', 0, 19);
+    ctx.restore();
+  }
+
   // Banner "GRANDE FINAL" animado no início do round decisivo
   if (options.isGrandFinal && options.grandFinalBannerTimer && options.grandFinalBannerTimer > 0) {
     const t = options.grandFinalBannerTimer;
@@ -2140,6 +2205,7 @@ function createPreviewFighter(
     heavyHits: 0,
     specialHits: 0,
     stunTimer: 0,
+    counterStunTimer: 0,
     hitFlashTimer: 0,
     knockbackVx: 0,
     knockbackVy: 0,
@@ -2158,6 +2224,12 @@ function createPreviewFighter(
     specialMeter: 0,
     isSpecialReady: false,
     specialActive: false,
+    specialTimer: 0,
+    specialPhase: 'none',
+    specialHitboxActive: false,
+    armScaleMultiplier: 1.0,
+    gloveScale: 1.0,
+    dashVelocity: 0,
     specialRetreatDone: false,
   };
 }
@@ -4048,16 +4120,16 @@ function wrapCanvasText(
       current = candidate;
     } else {
       lines.push(current);
-      current = word;
-      if (lines.length >= maxLines - 1) {
-        break;
+      if (lines.length >= maxLines) {
+        return lines;
       }
+      current = word;
     }
   }
-  if (current) {
+  if (current && lines.length < maxLines) {
     lines.push(current);
   }
-  return lines.slice(0, maxLines);
+  return lines;
 }
 
 function drawPostFightPortrait(
@@ -4381,18 +4453,37 @@ export function renderPostFightScreen(
     ctx.lineTo(dlgX + dlgW - 12, dlgY + 56);
     ctx.stroke();
 
-    // Frase de vitória com efeito typewriter rápido (~44 caracteres/segundo)
-    const fullQuote = `"${postFight.quote}"`;
-    const revealedChars = Math.min(fullQuote.length, Math.floor(postFight.animTime * 44));
-    const isTyping = revealedChars < fullQuote.length;
-    const cursor = isTyping || Math.floor(postFight.animTime * 3) % 2 === 0 ? '▌' : '';
-    const displayQuote = fullQuote.slice(0, revealedChars) + (isTyping ? '▌' : cursor);
-
-    ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    // Frase de vitória com efeito typewriter estável (pré-quebrada sem o cursor para evitar reflow/piscar)
+    ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#f8fafc';
-    const quoteLines = wrapCanvasText(ctx, displayQuote, dlgW - 28, 5);
-    for (let i = 0; i < quoteLines.length; i++) {
-      ctx.fillText(quoteLines[i], dlgX + 14, dlgY + 78 + i * 21);
+
+    const fullQuote = `"${postFight.quote}"`;
+    const wrappedLines = wrapCanvasText(ctx, fullQuote, dlgW - 36, 5);
+    const totalChars = wrappedLines.reduce((sum, line) => sum + line.length, 0);
+    const revealedChars = Math.min(totalChars, Math.floor(postFight.animTime * 44));
+    const isTyping = revealedChars < totalChars;
+    const showCursor = isTyping || Math.floor(postFight.animTime * 3) % 2 === 0;
+
+    let remaining = revealedChars;
+    let cursorX = dlgX + 14;
+    let cursorY = dlgY + 78;
+
+    for (let i = 0; i < wrappedLines.length; i++) {
+      const line = wrappedLines[i];
+      const lineY = dlgY + 78 + i * 21;
+      if (remaining <= 0) {
+        break;
+      }
+      const visible = line.slice(0, Math.min(line.length, remaining));
+      ctx.fillText(visible, dlgX + 14, lineY);
+      cursorX = dlgX + 14 + ctx.measureText(visible).width;
+      cursorY = lineY;
+      remaining -= line.length;
+    }
+
+    if (showCursor) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText('▌', cursorX + 2, cursorY);
     }
 
     // --- LADO DO PERDEDOR (Menor e Sombreado à direita) ---

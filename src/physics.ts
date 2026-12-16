@@ -37,6 +37,8 @@ export const FIGHTER_CONSTANTS = {
   punchCooldown: 0.08,
   stunDuration: 0.25,
   specialStunDuration: 0.42,
+  counterStunDuration: 1.2,
+  counterHitFreezeDuration: 0.08,
   shortKnockbackSpeed: 390,
   longKnockbackSpeed: 260,
   specialKnockbackSpeed: 540,
@@ -48,6 +50,7 @@ export const FIGHTER_CONSTANTS = {
   specialGainLightHit: 12,
   specialGainHeavyHit: 20,
   specialGainTakenHit: 10,
+  counterSpecialGainBonus: 15,
 } as const;
 
 export type ArmSide = 'top' | 'bottom';
@@ -568,6 +571,8 @@ export interface PostFightState {
   tournamentAutoAdvanceTimer: number;
 }
 
+export type SpecialPhase = 'none' | 'windup' | 'active' | 'recovery';
+
 export interface Fighter {
   id: 1 | 2;
   name: string;
@@ -580,6 +585,7 @@ export interface Fighter {
   heavyHits: number;
   specialHits: number;
   stunTimer: number;
+  counterStunTimer: number;
   hitFlashTimer: number;
   knockbackVx: number;
   knockbackVy: number;
@@ -590,6 +596,12 @@ export interface Fighter {
   specialMeter: number; // 0..100
   isSpecialReady: boolean;
   specialActive: boolean;
+  specialTimer: number;
+  specialPhase: SpecialPhase;
+  specialHitboxActive: boolean;
+  armScaleMultiplier: number;
+  gloveScale: number;
+  dashVelocity: number;
   specialRetreatDone: boolean;
 }
 
@@ -639,11 +651,21 @@ export interface ImpactParticle {
   shape: 'star' | 'dot' | 'bill' | 'dust' | 'coin';
   elapsed: number;
   duration: number;
+  /** Quando definido, vincula a partícula/trilha ao golpe especial de um lutador para limpeza imediata ao cancelar/stun. */
+  specialOwnerId?: 1 | 2;
 }
 
 export type CombatEvent =
   | { type: 'punch_swing'; attackerId: 1 | 2; kind: PunchKind }
   | { type: 'nose_hit'; attackerId: 1 | 2; defenderId: 1 | 2; points: 1 | 2; x: number; y: number }
+  | {
+      type: 'counter_hit';
+      attackerId: 1 | 2;
+      defenderId: 1 | 2;
+      points: number;
+      x: number;
+      y: number;
+    }
   | { type: 'blocked'; attackerId: 1 | 2; defenderId: 1 | 2; x: number; y: number }
   | { type: 'special_ready'; fighterId: 1 | 2 }
   | {
@@ -684,6 +706,9 @@ export interface GameState {
   winReason: 'ko' | 'points' | 'draw' | null;
   activeSpecialPlayerId: 0 | 1 | 2; // Trava global de exclusividade para golpes especiais
   specialFreezeTimer: number; // Hit-stop dramático (~0.45s) ao disparar especial
+  counterHitFreezeTimer: number; // Breve hit-stop (~0.08s) ao aplicar Counter Hit
+  counterHitBannerTimer: number; // Alerta arcade "COUNTER HIT!" (~0.9s)
+  counterHitAttackerId: 0 | 1 | 2;
   specialBannerAttackerId: 0 | 1 | 2;
   specialBannerText: string | null;
   specialBannerColor: string;
@@ -712,6 +737,7 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     heavyHits: 0,
     specialHits: 0,
     stunTimer: 0,
+    counterStunTimer: 0,
     hitFlashTimer: 0,
     knockbackVx: 0,
     knockbackVy: 0,
@@ -730,6 +756,12 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     specialMeter: 0,
     isSpecialReady: false,
     specialActive: false,
+    specialTimer: 0,
+    specialPhase: 'none',
+    specialHitboxActive: false,
+    armScaleMultiplier: 1.0,
+    gloveScale: 1.0,
+    dashVelocity: 0,
     specialRetreatDone: false,
   };
 }
@@ -747,6 +779,9 @@ export function createInitialGameState(
     winReason: null,
     activeSpecialPlayerId: 0,
     specialFreezeTimer: 0,
+    counterHitFreezeTimer: 0,
+    counterHitBannerTimer: 0,
+    counterHitAttackerId: 0,
     specialBannerAttackerId: 0,
     specialBannerText: null,
     specialBannerColor: '#ffd166',
@@ -1141,6 +1176,60 @@ function addSpecialMeter(fighter: Fighter, amount: number, state: GameState): vo
   }
 }
 
+/**
+ * Limpeza centralizada e completa do estado de Golpe Especial de um lutador.
+ * Deve ser chamada sempre que o especial terminar, for interrompido por dano/stun,
+ * ao fim do round (KO / Time Over) ou ao reiniciar a partida.
+ */
+export function cancelSpecial(fighter: Fighter, state?: GameState): void {
+  const wasSpecial =
+    fighter.specialActive ||
+    fighter.punch.kind === 'special' ||
+    fighter.specialPhase !== 'none' ||
+    fighter.specialTimer > 0 ||
+    fighter.specialHitboxActive;
+
+  fighter.specialActive = false;
+  fighter.specialTimer = 0;
+  fighter.specialPhase = 'none';
+  fighter.specialHitboxActive = false;
+  fighter.specialRetreatDone = false;
+  fighter.armScaleMultiplier = 1.0;
+  fighter.gloveScale = 1.0;
+  fighter.dashVelocity = 0;
+
+  if (fighter.punch.kind === 'special') {
+    fighter.punch.active = false;
+    fighter.punch.kind = 'long';
+    fighter.punch.elapsed = 0;
+    fighter.punch.hitResolved = true;
+  }
+
+  if (!state) return;
+
+  if (state.activeSpecialPlayerId === fighter.id) {
+    state.activeSpecialPlayerId = 0;
+    state.specialFreezeTimer = 0;
+  }
+
+  if (state.specialEffect && state.specialEffect.attackerId === fighter.id) {
+    state.specialEffect = null;
+  }
+
+  if (wasSpecial && state.specialBannerAttackerId === fighter.id) {
+    state.specialBannerTimer = 0;
+    state.specialBannerText = null;
+    state.specialBannerAttackerId = 0;
+  }
+
+  // Remove partículas/trilhas vinculadas à mão/projétil do especial interrompido
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    if (state.particles[i].specialOwnerId === fighter.id) {
+      state.particles.splice(i, 1);
+    }
+  }
+}
+
 function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): void {
   // Trava global: impede dois especiais simultâneos
   if (state.activeSpecialPlayerId !== 0 || !attacker.isSpecialReady) {
@@ -1155,7 +1244,17 @@ function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): v
   attacker.specialMeter = 0;
   attacker.isSpecialReady = false;
   attacker.specialActive = true;
+  attacker.specialTimer = FIGHTER_CONSTANTS.specialPunchDuration;
+  attacker.specialPhase = 'windup';
+  attacker.specialHitboxActive = false;
   attacker.specialRetreatDone = false;
+  attacker.armScaleMultiplier =
+    special.effectType === 'roar_heavy'
+      ? 1.45
+      : special.effectType === 'comeback_uppercut'
+        ? 1.42
+        : 1.0;
+  attacker.gloveScale = attacker.armScaleMultiplier;
   state.activeSpecialPlayerId = attacker.id;
 
   // Hit-stop dramático de ~0.45s com Callout atravessando o centro da tela
@@ -1166,8 +1265,9 @@ function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): v
   state.specialBannerTimer = 1.15;
 
   // Impulso inicial agressivo na direção do oponente (aplicado logo após o hit-stop)
-  attacker.knockbackVx =
-    attacker.facing * (special.effectType === 'dash_retreat' ? 420 : 195);
+  const dashVel = attacker.facing * (special.effectType === 'dash_retreat' ? 420 : 195);
+  attacker.dashVelocity = dashVel;
+  attacker.knockbackVx = dashVel;
   attacker.knockbackVy = Math.max(-130, Math.min(130, dy * 1.6));
 
   attacker.punch = {
@@ -1273,12 +1373,7 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       defender.stunTimer = FIGHTER_CONSTANTS.specialStunDuration;
       defender.hitFlashTimer = 0.34;
       defender.punch.active = false;
-      if (defender.specialActive) {
-        defender.specialActive = false;
-        if (state.activeSpecialPlayerId === defender.id) {
-          state.activeSpecialPlayerId = 0;
-        }
-      }
+      cancelSpecial(defender, state);
 
       const knockSpeed =
         special.effectType === 'roar_heavy' ||
@@ -1363,63 +1458,104 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         state.status = 'ko';
         state.winnerId = attacker.id;
         state.winReason = 'ko';
-        state.activeSpecialPlayerId = 0;
+        cancelSpecial(state.fighters[0], state);
+        cancelSpecial(state.fighters[1], state);
         state.matchEndDelay = 1.05;
         state.events.push({ type: 'ko', winnerId: attacker.id });
       }
       return;
     }
 
-    const points: 1 | 2 = attacker.punch.kind === 'short' ? 2 : 1;
+    const basePoints: 1 | 2 = attacker.punch.kind === 'short' ? 2 : 1;
+    const isCounterHit = defender.specialActive && defender.specialPhase !== 'recovery';
+    const points = isCounterHit ? basePoints + 1 : basePoints;
+
     attacker.score = Math.min(KO_SCORE, attacker.score + points);
-    if (points === 2) {
+    if (basePoints === 2) {
       attacker.heavyHits += 1;
     } else {
       attacker.lightHits += 1;
     }
 
-    // Enche o medidor de especial do atacante (+12% em 1pt, +20% em 2pts) e do defensor (+10%)
+    // Enche o medidor de especial do atacante (+12% em 1pt, +20% em 2pts, +15% bônus em Counter Hit) e do defensor (+10%)
+    const baseMeterGain =
+      basePoints === 2
+        ? FIGHTER_CONSTANTS.specialGainHeavyHit
+        : FIGHTER_CONSTANTS.specialGainLightHit;
     addSpecialMeter(
       attacker,
-      points === 2
-        ? FIGHTER_CONSTANTS.specialGainHeavyHit
-        : FIGHTER_CONSTANTS.specialGainLightHit,
+      isCounterHit ? baseMeterGain + FIGHTER_CONSTANTS.counterSpecialGainBonus : baseMeterGain,
       state
     );
     addSpecialMeter(defender, FIGHTER_CONSTANTS.specialGainTakenHit, state);
 
-    defender.stunTimer = FIGHTER_CONSTANTS.stunDuration;
-    defender.hitFlashTimer = 0.22;
     defender.punch.active = false;
+    cancelSpecial(defender, state);
 
-    const knockSpeed =
-      points === 2
+    if (isCounterHit) {
+      defender.stunTimer = FIGHTER_CONSTANTS.counterStunDuration;
+      defender.counterStunTimer = FIGHTER_CONSTANTS.counterStunDuration;
+      defender.hitFlashTimer = 0.36;
+      state.counterHitFreezeTimer = FIGHTER_CONSTANTS.counterHitFreezeDuration;
+      state.counterHitBannerTimer = 0.92;
+      state.counterHitAttackerId = attacker.id;
+    } else {
+      defender.stunTimer = Math.max(defender.stunTimer, FIGHTER_CONSTANTS.stunDuration);
+      defender.hitFlashTimer = 0.22;
+    }
+
+    const knockSpeed = isCounterHit
+      ? FIGHTER_CONSTANTS.shortKnockbackSpeed * 1.15
+      : basePoints === 2
         ? FIGHTER_CONSTANTS.shortKnockbackSpeed
         : FIGHTER_CONSTANTS.longKnockbackSpeed;
     defender.knockbackVx = attacker.facing * knockSpeed;
     defender.knockbackVy = (defender.y - attacker.y) * 1.4;
 
-    state.shakeTimer = points === 2 ? 0.2 : 0.09;
-    state.shakeIntensity = points === 2 ? 7.5 : 3.2;
+    state.shakeTimer = isCounterHit ? 0.24 : basePoints === 2 ? 0.2 : 0.09;
+    state.shakeIntensity = isCounterHit ? 11 : basePoints === 2 ? 7.5 : 3.2;
 
-    state.floatingEffects.push({
-      x: defGeom.nose.x,
-      y: defGeom.nose.y - 16,
-      vy: -58,
-      text: points === 2 ? '+2' : '+1',
-      color: points === 2 ? '#ffd166' : '#ffffff',
-      elapsed: 0,
-      duration: 0.68,
-      scale: points === 2 ? 1.3 : 1.0,
-    });
+    if (isCounterHit) {
+      state.floatingEffects.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y - 34,
+        vy: -52,
+        text: 'COUNTER HIT!',
+        color: '#ff9f1c',
+        elapsed: 0,
+        duration: 0.9,
+        scale: 1.35,
+      });
+      state.floatingEffects.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y - 12,
+        vy: -64,
+        text: `+${points}`,
+        color: '#ffd166',
+        elapsed: 0,
+        duration: 0.8,
+        scale: 1.35,
+      });
+    } else {
+      state.floatingEffects.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y - 16,
+        vy: -58,
+        text: basePoints === 2 ? '+2' : '+1',
+        color: basePoints === 2 ? '#ffd166' : '#ffffff',
+        elapsed: 0,
+        duration: 0.68,
+        scale: basePoints === 2 ? 1.3 : 1.0,
+      });
+    }
 
     state.impactSparks.push({
       x: defGeom.nose.x,
       y: defGeom.nose.y,
-      color: points === 2 ? '#ffd166' : '#ff6b6b',
-      radius: points === 2 ? 24 : 15,
+      color: isCounterHit ? '#ff9f1c' : basePoints === 2 ? '#ffd166' : '#ff6b6b',
+      radius: isCounterHit ? 38 : basePoints === 2 ? 24 : 15,
       elapsed: 0,
-      duration: 0.18,
+      duration: isCounterHit ? 0.26 : 0.18,
     });
 
     spawnImpactParticles(
@@ -1427,23 +1563,35 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       defGeom.nose.x,
       defGeom.nose.y,
       attacker.facing,
-      points === 2 ? 'heavy' : 'light'
+      isCounterHit || basePoints === 2 ? 'heavy' : 'light'
     );
 
-    state.events.push({
-      type: 'nose_hit',
-      attackerId: attacker.id,
-      defenderId: defender.id,
-      points,
-      x: defGeom.nose.x,
-      y: defGeom.nose.y,
-    });
+    if (isCounterHit) {
+      state.events.push({
+        type: 'counter_hit',
+        attackerId: attacker.id,
+        defenderId: defender.id,
+        points,
+        x: defGeom.nose.x,
+        y: defGeom.nose.y,
+      });
+    } else {
+      state.events.push({
+        type: 'nose_hit',
+        attackerId: attacker.id,
+        defenderId: defender.id,
+        points: basePoints,
+        x: defGeom.nose.x,
+        y: defGeom.nose.y,
+      });
+    }
 
     if (attacker.score >= KO_SCORE) {
       state.status = 'ko';
       state.winnerId = attacker.id;
       state.winReason = 'ko';
-      state.activeSpecialPlayerId = 0;
+      cancelSpecial(state.fighters[0], state);
+      cancelSpecial(state.fighters[1], state);
       state.matchEndDelay = 1.05;
       state.events.push({ type: 'ko', winnerId: attacker.id });
     }
@@ -1505,6 +1653,9 @@ function stepFighter(
   if (fighter.stunTimer > 0) {
     fighter.stunTimer = Math.max(0, fighter.stunTimer - dt);
   }
+  if (fighter.counterStunTimer > 0) {
+    fighter.counterStunTimer = Math.max(0, fighter.counterStunTimer - dt);
+  }
   if (fighter.hitFlashTimer > 0) {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
   }
@@ -1512,9 +1663,24 @@ function stepFighter(
     fighter.punchCooldownTimer = Math.max(0, fighter.punchCooldownTimer - dt);
   }
 
+  // Segurança: se o lutador está em stun ou sem soco especial ativo, garante limpeza imediata
+  if (
+    fighter.specialActive &&
+    (fighter.stunTimer > 0 || !fighter.punch.active || fighter.punch.kind !== 'special')
+  ) {
+    cancelSpecial(fighter, state);
+  }
+
   // Avança animação do soco (normal ou especial)
   if (fighter.punch.active) {
     fighter.punch.elapsed += dt;
+
+    if (fighter.specialActive) {
+      fighter.specialTimer = Math.max(0, fighter.punch.duration - fighter.punch.elapsed);
+      const frac = fighter.punch.elapsed / Math.max(0.001, fighter.punch.duration);
+      fighter.specialPhase = frac < 0.2 ? 'windup' : frac <= 0.72 ? 'active' : 'recovery';
+      fighter.specialHitboxActive = isPunchActiveHitWindow(fighter.punch);
+    }
 
     // Efeito característico do Murim ("dash_retreat"): mesmo errando, foge para trás após o golpe com poeira
     if (
@@ -1524,7 +1690,8 @@ function stepFighter(
       fighter.punch.elapsed >= fighter.punch.duration * 0.56
     ) {
       fighter.specialRetreatDone = true;
-      fighter.knockbackVx = -fighter.facing * 460;
+      fighter.dashVelocity = -fighter.facing * 460;
+      fighter.knockbackVx = fighter.dashVelocity;
       spawnSpecialParticles(
         state,
         fighter.x,
@@ -1535,9 +1702,10 @@ function stepFighter(
       );
     }
 
-    // Rastro contínuo de fumaça/faíscas para Momó (fireball) e notas para Bigode (trickster)
+    // Rastro contínuo de fumaça/faíscas para Momó (fireball), notas para Bigode (trickster) e moedas para Juju
     if (
       fighter.specialActive &&
+      fighter.stunTimer <= 0 &&
       fighter.punch.elapsed > fighter.punch.duration * 0.22 &&
       fighter.punch.elapsed < fighter.punch.duration * 0.65 &&
       Math.random() < 0.35
@@ -1558,6 +1726,7 @@ function stepFighter(
           shape: Math.random() < 0.5 ? 'dot' : 'dust',
           elapsed: 0,
           duration: 0.26,
+          specialOwnerId: fighter.id,
         });
       } else if (eff === 'trickster') {
         state.particles.push({
@@ -1572,6 +1741,7 @@ function stepFighter(
           shape: Math.random() < 0.5 ? 'bill' : 'star',
           elapsed: 0,
           duration: 0.42,
+          specialOwnerId: fighter.id,
         });
       } else if (eff === 'coin_shower') {
         // Moedas douradas saltando continuamente da luva durante o Soco da Riqueza
@@ -1591,19 +1761,18 @@ function stepFighter(
             shape: 'coin',
             elapsed: 0,
             duration: 0.52 + Math.random() * 0.22,
+            specialOwnerId: fighter.id,
           });
         }
       }
     }
 
     if (fighter.punch.elapsed >= fighter.punch.duration) {
+      const wasSpecialPunch = fighter.specialActive || fighter.punch.kind === 'special';
       fighter.punch.active = false;
       fighter.punchCooldownTimer = FIGHTER_CONSTANTS.punchCooldown;
-      if (fighter.specialActive) {
-        fighter.specialActive = false;
-        if (state.activeSpecialPlayerId === fighter.id) {
-          state.activeSpecialPlayerId = 0;
-        }
+      if (wasSpecialPunch) {
+        cancelSpecial(fighter, state);
       }
     }
   }
@@ -1658,6 +1827,12 @@ function stepEffects(state: GameState, dt: number): void {
     state.specialBannerTimer = Math.max(0, state.specialBannerTimer - dt);
     if (state.specialBannerTimer <= 0) {
       state.specialBannerText = null;
+    }
+  }
+  if (state.counterHitBannerTimer > 0) {
+    state.counterHitBannerTimer = Math.max(0, state.counterHitBannerTimer - dt);
+    if (state.counterHitBannerTimer <= 0) {
+      state.counterHitAttackerId = 0;
     }
   }
 
@@ -1719,6 +1894,12 @@ export function stepGame(
     return;
   }
 
+  // Breve hit-stop (~0.08s) ao acertar um Counter Hit
+  if (state.counterHitFreezeTimer > 0) {
+    state.counterHitFreezeTimer = Math.max(0, state.counterHitFreezeTimer - dt);
+    return;
+  }
+
   const [p1, p2] = state.fighters;
 
   // 1. Atualiza movimento, inputs e timers
@@ -1741,7 +1922,10 @@ export function stepGame(
   }
 
   // Atualiza estado visual sincronizável do efeito/projétil especial para LAN (60Hz)
-  const activeSpecialFighter = state.fighters.find((f) => f.specialActive) ?? null;
+  const activeSpecialFighter =
+    state.fighters.find(
+      (f) => f.specialActive && f.stunTimer <= 0 && f.punch.active && f.punch.kind === 'special'
+    ) ?? null;
   if (activeSpecialFighter) {
     const geom = getFighterGeometry(activeSpecialFighter);
     const activeArm =
@@ -1773,6 +1957,8 @@ export function stepGame(
     state.timeRemaining = Math.max(0, state.timeRemaining - dt);
     if (state.timeRemaining <= 0) {
       state.status = 'timeup';
+      cancelSpecial(p1, state);
+      cancelSpecial(p2, state);
       state.matchEndDelay = 1.05;
       if (p1.score > p2.score) {
         state.winnerId = 1;
