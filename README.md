@@ -50,6 +50,7 @@ O elenco é configurado em [`public/assets/fighters.json`](public/assets/fighter
 | **Murim** | `Monstro` | Braço musculoso extra largo, luva laranja (`1.38x`) | **Soco da Fuga pra Casa** | Avanço veloz verde-neon seguido de fuga automática com poeira (`dash_retreat`) | 9 pts |
 | **Papai** | `Gambiarra` | Manga verde-petróleo, luva ciano (`0.86x`) | **Soco da Gambiarra** | Finta engenhosa + mola giratória (`trickster`) | 9 pts |
 | **Juju** | `Riqueza` | Manga branca, punho dourado, luva rosa (`0.85x`) | **Soco da Riqueza** | Aura dourada e chuva de moedas douradas giratórias (`coin_shower`) | 9 pts |
+| **Denilson** | `Peso Pesado / Baterista` | Braço musculoso, munhequeira preta, luva azul-royal (`1.22x`) | **Soco das Baquetas** | Virada dupla de bateria com notas musicais e baquetas giratórias (`drumstick_melody`) | 10 pts |
 | **Sparring** | `Genérico` | Braço clássico, luva azul-clara (`1.0x`, 100% vetorial) | **Super Soco Arcade** | Explosão clássica arcade (`classic_burst`) | 8 pts |
 
 > **Como adicionar ou editar personagens:** basta editar `public/assets/fighters.json` e colocar os sprites opcionais em `public/heads/<id>_topdown.png`, `<id>_hit.png`, `<id>_select.png` e `<id>_hud.png`. Caso alguma imagem não exista, o jogo reutiliza `headNormal` ou desenha automaticamente o placeholder vetorial (`"mustache"`, `"headband"`, `"wild_beard"` ou `"classic"`).
@@ -242,15 +243,19 @@ make android-sync             # ou: npm run android:sync
 # 2A. Gerar APK Debug (pronto para instalar)
 make android-apk-debug        # saída: android/app/build/outputs/apk/debug/app-debug.apk
 
-# 2B. Gerar APK Release
-make android-apk-release      # saída: android/app/build/outputs/apk/release/app-release-unsigned.apk
+# 2B. Gerar APK Release assinado (usa android/keystore.properties local, fora do Git)
+make android-apk-release      # saída: android/app/build/outputs/apk/release/app-release.apk
 
 # 2C. Gerar ambos (Debug + Release)
 make android-apk
 
 # 3. Compilar e instalar direto no celular via USB (adb install -r)
-make android-install          # ou make android-install-only (sem recompilar)
+make android-install          # instala versão Debug (ou make android-install-only)
+make android-install-release  # instala versão Release assinada
 
-# 4. Abrir no Android Studio
+# 4. Atualizar manualmente o documento 00 - LEIA-ME E NOVIDADES - Crab Boxing.docx
+make update-docs
+
+# 5. Abrir no Android Studio
 npm run android:open
 ```

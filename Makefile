@@ -1,4 +1,4 @@
-.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean clean
+.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
 
 install:
 	npm install
@@ -67,6 +67,9 @@ android-install-release: android-apk-release
 
 android-clean:
 	cd android && ./gradlew clean
+
+update-docs:
+	python3 scripts/update-manual-docx.py
 
 clean:
 	rm -rf web/dist dist-release crab-boxing crab-boxing.exe crab-boxing-*
