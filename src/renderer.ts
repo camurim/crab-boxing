@@ -18,8 +18,9 @@ import {
 } from './physics';
 import {
   getCurrentStoryOpponent,
+  getCurrentStoryStageDifficulty,
+  getDefeatedUnderworldBossNames,
   getStoryRank,
-  getStoryStageDifficulty,
   type StoryContinueState,
   type StoryMapTransitionState,
   type StoryState,
@@ -39,6 +40,7 @@ export type MenuItemId = 'story' | '1p_cpu' | '2p_local' | 'lan' | 'tournament';
 
 export interface RenderOptions {
   muted: boolean;
+  devMode?: boolean;
   p1Tag?: string;
   p2Tag?: string;
   spectatorBanner?: string;
@@ -1414,6 +1416,179 @@ function drawSpecialAuraEffect(
       break;
     }
 
+    case 'comeback_uppercut': {
+      // El Primo ("Golpe da Virada"): rastro giratório dourado e branco + ondas de choque + gancho ascendente
+      const spin = now * 0.015;
+      for (let i = 0; i < 3; i++) {
+        const wave = (now * 0.0045 + i * 0.33) % 1;
+        const r = VISUAL_HEAD_RADIUS + 8 + wave * 64;
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = i % 2 === 0 ? '#FFD700' : '#FFFFFF';
+        ctx.globalAlpha = (1 - wave) * 0.8;
+        ctx.lineWidth = 4.5 * (1 - wave * 0.45);
+        ctx.stroke();
+      }
+
+      // Espiral giratória dourada e branca em torno do gancho
+      for (let arm = 0; arm < 2; arm++) {
+        const baseA = spin + arm * Math.PI;
+        ctx.strokeStyle = arm === 0 ? '#FFD700' : '#FFFFFF';
+        ctx.lineWidth = 4;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        for (let s = 0; s <= 18; s++) {
+          const frac = s / 18;
+          const a = baseA + frac * Math.PI * 2.2 * f;
+          const rad = 14 + frac * (34 + ext * 26);
+          const px = fighter.x + f * (frac * 36 * ext) + Math.cos(a) * rad * 0.55;
+          const py = fighter.y + Math.sin(a) * rad * 0.72;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+
+      // Arco luminoso do gancho ascendente na luva vermelha gigante
+      if (ext > 0.12) {
+        ctx.strokeStyle = '#FFD700';
+        ctx.lineWidth = 6;
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.arc(
+          glovePos.x - f * 10,
+          glovePos.y,
+          24 + ext * 12,
+          f > 0 ? -Math.PI * 0.65 : Math.PI * 0.35,
+          f > 0 ? Math.PI * 0.55 : Math.PI * 1.55
+        );
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'gavel_slam': {
+      // Imoraes ("Soco Monocrático"): feixe vertical pesado vermelho e preto + martelo/sentença
+      const impactX = ext > 0.15 ? glovePos.x + f * (26 * ext) : fighter.x + f * 32;
+      const impactY = ext > 0.15 ? glovePos.y : fighter.y;
+
+      // Feixe vertical vermelho e preto descendo sobre o alvo
+      const beamW = 58 + ext * 22;
+      const beamGrad = ctx.createLinearGradient(impactX - beamW / 2, HUD_HEIGHT, impactX + beamW / 2, HUD_HEIGHT);
+      beamGrad.addColorStop(0, 'rgba(15, 15, 15, 0)');
+      beamGrad.addColorStop(0.2, 'rgba(20, 10, 14, 0.78)');
+      beamGrad.addColorStop(0.5, 'rgba(255, 59, 48, 0.88)');
+      beamGrad.addColorStop(0.8, 'rgba(20, 10, 14, 0.78)');
+      beamGrad.addColorStop(1, 'rgba(15, 15, 15, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(impactX - beamW / 2, HUD_HEIGHT, beamW, impactY - HUD_HEIGHT + 28);
+
+      // Anel de sentença e fissuras radiais no chão do ringue
+      const slamR = 26 + ext * 44;
+      ctx.strokeStyle = '#FF3B30';
+      ctx.lineWidth = 5;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(impactX, impactY, slamR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + 0.2;
+        ctx.beginPath();
+        ctx.moveTo(impactX + Math.cos(a) * 14, impactY + Math.sin(a) * 14);
+        ctx.lineTo(impactX + Math.cos(a) * (slamR + 18), impactY + Math.sin(a) * (slamR + 18));
+        ctx.stroke();
+      }
+
+      // Ícone estilizado de martelo de juiz no ponto de impacto
+      if (ext > 0.18) {
+        ctx.save();
+        ctx.translate(impactX, impactY - 12);
+        ctx.rotate(f * -0.45 * (1 - ext * 0.7));
+        ctx.fillStyle = '#111111';
+        ctx.strokeStyle = '#FF3B30';
+        ctx.lineWidth = 2.5;
+        ctx.fillRect(-5, -2, 10, 28);
+        ctx.strokeRect(-5, -2, 10, 28);
+        ctx.fillRect(-20, -14, 40, 15);
+        ctx.strokeRect(-20, -14, 40, 15);
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'crimson_vortex': {
+      // Jararaca ("Soco Bolivariano"): onda expansiva vermelha com estrelas douradas + rastro duplo veloz
+      const spin = now * 0.01;
+      for (let i = 0; i < 3; i++) {
+        const wave = (now * 0.005 + i * 0.33) % 1;
+        const r = VISUAL_HEAD_RADIUS + 12 + wave * 76;
+        ctx.strokeStyle = i === 0 ? '#FF1744' : '#D92626';
+        ctx.globalAlpha = (1 - wave) * 0.82;
+        ctx.lineWidth = 5 * (1 - wave * 0.45);
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Estrelas douradas orbitando a onda rubra
+      const drawStar = (sx: number, sy: number, outerR: number, innerR: number, rot: number): void => {
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const rad = k % 2 === 0 ? outerR : innerR;
+          const a = rot + (k * Math.PI) / 5 - Math.PI / 2;
+          const px = sx + Math.cos(a) * rad;
+          const py = sy + Math.sin(a) * rad;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      };
+
+      ctx.fillStyle = '#FFD700';
+      ctx.globalAlpha = 0.92;
+      for (let i = 0; i < 6; i++) {
+        const a = spin + (i * Math.PI * 2) / 6;
+        const orbR = VISUAL_HEAD_RADIUS + 20 + ext * 22;
+        drawStar(
+          fighter.x + Math.cos(a) * orbR,
+          fighter.y + Math.sin(a) * orbR,
+          8,
+          3.5,
+          a
+        );
+      }
+
+      // Rastro duplo veloz em direção ao oponente
+      if (ext > 0.12) {
+        const trailLen = 88 * ext;
+        for (const offsetY of [-13, 13]) {
+          const grad = ctx.createLinearGradient(
+            glovePos.x - f * 20,
+            glovePos.y + offsetY,
+            glovePos.x + f * trailLen,
+            glovePos.y + offsetY
+          );
+          grad.addColorStop(0, 'rgba(255, 23, 68, 0.15)');
+          grad.addColorStop(0.55, 'rgba(255, 23, 68, 0.92)');
+          grad.addColorStop(1, '#FFD700');
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 7;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(glovePos.x - f * 12, glovePos.y + offsetY);
+          ctx.lineTo(glovePos.x + f * trailLen, glovePos.y + offsetY);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#FFD700';
+        drawStar(glovePos.x + f * trailLen, glovePos.y, 13, 5.5, spin * 2);
+      }
+      break;
+    }
+
     case 'trickster':
     default: {
       // Bigode / clássico: aura dourada malandra pulsante
@@ -1479,7 +1654,7 @@ function drawFighter(
     fighter.punch.arm === 'bottom' &&
     (fighter.punch.kind === 'short' || fighter.punch.kind === 'special');
 
-  // Teté ("roar_heavy"): dobra o tamanho dos braços e luvas durante o especial!
+  // Teté ("roar_heavy") e El Primo ("comeback_uppercut"): ampliam braços/luva vermelha gigante durante o especial!
   const effectiveStyle: VisualStyle =
     fighter.specialActive && effectType === 'roar_heavy'
       ? {
@@ -1487,7 +1662,13 @@ function drawFighter(
           armScale: Math.min(1.6, fighter.profile.visualStyle.armScale * 1.45),
           gloveColor: '#FF3B30',
         }
-      : fighter.profile.visualStyle;
+      : fighter.specialActive && effectType === 'comeback_uppercut'
+        ? {
+            ...fighter.profile.visualStyle,
+            armScale: Math.min(1.65, fighter.profile.visualStyle.armScale * 1.42),
+            gloveColor: '#D92626',
+          }
+        : fighter.profile.visualStyle;
 
   // Bigode ("trickster"): finta com o braço oposto + mola gigante giratória no braço atacante
   const isTricksterTop =
@@ -2677,6 +2858,16 @@ export function renderMainMenu(
     ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#ffd166';
     ctx.fillText(menuState.noticeText, WORLD_WIDTH / 2, 504);
+    ctx.restore();
+  }
+
+  if (options.devMode) {
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = 'rgba(74, 222, 128, 0.78)';
+    ctx.fillText('DEV MODE (F9: Warp)', 18, WORLD_HEIGHT - 36);
     ctx.restore();
   }
 
@@ -4402,9 +4593,13 @@ export function renderPostFightScreen(
     const buttons =
       postFight.mode === 'story'
         ? postFight.winnerId === 1
-          ? postFight.isGrandFinal
-            ? ['FINAL DO CAMPEÃO (ENTER)', 'MENU PRINCIPAL']
-            : ['PRÓXIMO PAÍS (ENTER)', 'MENU PRINCIPAL']
+          ? postFight.storyRealEndingUnlocked
+            ? ['FINAL REAL (ENTER)', 'MENU PRINCIPAL']
+            : postFight.storyUnderworldUnlocked
+              ? ['ENTRAR NO UNDERWORLD (ENTER)', 'MENU PRINCIPAL']
+              : postFight.isGrandFinal
+                ? ['FINAL DO CAMPEÃO (ENTER)', 'MENU PRINCIPAL']
+                : ['PRÓXIMO PAÍS (ENTER)', 'MENU PRINCIPAL']
           : ['CONTINUE? (ENTER)', 'MENU PRINCIPAL']
         : postFight.mode === 'lan_host'
           ? ['REVANCHE', 'VOLTAR À SELEÇÃO', 'MENU PRINCIPAL']
@@ -4607,6 +4802,48 @@ function drawArcadeAirplane(
   ctx.restore();
 }
 
+function drawFallbackUnderworldMap(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  story: StoryState
+): void {
+  ctx.save();
+  const lava = ctx.createLinearGradient(x, y, x, y + h);
+  lava.addColorStop(0, '#190609');
+  lava.addColorStop(0.5, '#3b0a0d');
+  lava.addColorStop(1, '#5c1409');
+  ctx.fillStyle = lava;
+  ctx.fillRect(x, y, w, h);
+
+  // Veios de lava e rochas vulcânicas
+  ctx.strokeStyle = 'rgba(251, 146, 60, 0.22)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < 7; i++) {
+    const gx = x + (w * i) / 7;
+    ctx.beginPath();
+    ctx.moveTo(gx, y);
+    ctx.lineTo(gx + 16, y + h);
+    ctx.stroke();
+  }
+
+  for (const boss of story.underworldBosses) {
+    const cx = x + boss.mapCoords.x * w;
+    const cy = y + boss.mapCoords.y * h;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 56, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1f1215';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 44, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export interface StoryWorldMapRect {
   frameX: number;
   frameY: number;
@@ -4623,10 +4860,13 @@ export interface StoryWorldMapRect {
 }
 
 /**
- * Calcula a geometria exata da imagem world_map.jpeg dentro do Canvas do Modo História.
+ * Calcula a geometria exata da imagem do mapa (world_map.jpeg ou underworld_map.jpeg) dentro do Canvas.
  * Compartilhada entre a renderização e a calibração de coordenadas por clique do mouse.
  */
-export function getStoryWorldMapRect(assets: AssetManager): StoryWorldMapRect {
+export function getStoryWorldMapRect(
+  assets: AssetManager,
+  isUnderworld = false
+): StoryWorldMapRect {
   const topBarH = 56;
   const frameX = 18;
   const frameY = topBarH + 10;
@@ -4639,14 +4879,14 @@ export function getStoryWorldMapRect(assets: AssetManager): StoryWorldMapRect {
   const boxW = frameW - innerPad * 2;
   const boxH = frameH - innerPad * 2;
 
-  const worldMapImg = assets.getWorldMap();
+  const mapImg = isUnderworld ? assets.getUnderworldMap() : assets.getWorldMap();
   let drawX = boxX;
   let drawY = boxY;
   let drawW = boxW;
   let drawH = boxH;
 
-  if (worldMapImg && worldMapImg.naturalWidth > 0 && worldMapImg.naturalHeight > 0) {
-    const imgRatio = worldMapImg.naturalWidth / worldMapImg.naturalHeight;
+  if (mapImg && mapImg.naturalWidth > 0 && mapImg.naturalHeight > 0) {
+    const imgRatio = mapImg.naturalWidth / mapImg.naturalHeight;
     const boxRatio = boxW / boxH;
     if (imgRatio > boxRatio) {
       drawW = boxW;
@@ -4671,30 +4911,42 @@ export function renderStoryWorldMap(
   assets: AssetManager,
   options: RenderOptions
 ): void {
+  const isUnderworld = transition.isUnderworld;
+  const activeRoster = isUnderworld ? story.underworldBosses : story.opponents;
   const currentOpp = getCurrentStoryOpponent(story);
-  const stageNumber = currentOpp ? currentOpp.stageNumber : story.opponents.length;
-  const totalStages = Math.max(1, story.opponents.length);
-  const stageDiff = getStoryStageDifficulty(stageNumber, totalStages);
+  const stageNumber = currentOpp ? currentOpp.stageNumber : activeRoster.length;
+  const totalStages = Math.max(1, activeRoster.length);
+  const stageDiff = getCurrentStoryStageDifficulty(story);
 
   ctx.save();
   ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-  // Fundo arcade escuro
+  // Fundo arcade escuro (azul marinho no mundo normal, abissal/carmesim no Underworld)
   const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
-  bg.addColorStop(0, '#070d16');
-  bg.addColorStop(1, '#101b2b');
+  if (isUnderworld) {
+    bg.addColorStop(0, '#160508');
+    bg.addColorStop(1, '#27090e');
+  } else {
+    bg.addColorStop(0, '#070d16');
+    bg.addColorStop(1, '#101b2b');
+  }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
   // 1. Barra superior arcade
   const topBarH = 56;
   const topGrad = ctx.createLinearGradient(0, 0, 0, topBarH);
-  topGrad.addColorStop(0, '#132033');
-  topGrad.addColorStop(1, '#0b1422');
+  if (isUnderworld) {
+    topGrad.addColorStop(0, '#330a10');
+    topGrad.addColorStop(1, '#180508');
+  } else {
+    topGrad.addColorStop(0, '#132033');
+    topGrad.addColorStop(1, '#0b1422');
+  }
   ctx.fillStyle = topGrad;
   ctx.fillRect(0, 0, WORLD_WIDTH, topBarH);
 
-  ctx.strokeStyle = '#ffd166';
+  ctx.strokeStyle = isUnderworld ? '#ef4444' : '#ffd166';
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(0, topBarH);
@@ -4711,27 +4963,37 @@ export function renderStoryWorldMap(
     playerHudImg,
     story.playerFighter,
     1,
-    '#38bdf8'
+    isUnderworld ? '#f97316' : '#38bdf8'
   );
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = isUnderworld ? '#fca5a5' : '#38bdf8';
   ctx.fillText(story.playerFighter.name.toUpperCase(), 62, 20, 140);
 
   ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.fillStyle = '#94a3b8';
   ctx.fillText(`SCORE ${story.totalScore} · ${story.kos} KO`, 62, 38, 150);
 
-  // Título central "MODO HISTÓRIA - LUTA X DE Y"
+  // Título central
   ctx.textAlign = 'center';
   ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#ffd166';
-  ctx.fillText(`MODO HISTÓRIA - LUTA ${stageNumber} DE ${totalStages}`, WORLD_WIDTH / 2, 20);
+  ctx.fillStyle = isUnderworld ? '#ff4d4f' : '#ffd166';
+  ctx.fillText(
+    isUnderworld
+      ? `UNDERWORLD - CHEFE ${stageNumber} DE ${totalStages}`
+      : `MODO HISTÓRIA - LUTA ${stageNumber} DE ${totalStages}`,
+    WORLD_WIDTH / 2,
+    20
+  );
 
   ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = currentOpp?.isFinalBoss ? '#ff6b4a' : '#7dd3fc';
+  ctx.fillStyle = isUnderworld
+    ? '#ffd166'
+    : currentOpp?.isFinalBoss
+      ? '#ff6b4a'
+      : '#7dd3fc';
   ctx.fillText(stageDiff.title, WORLD_WIDTH / 2, 40);
 
   // Status de som na direita
@@ -4743,13 +5005,13 @@ export function renderStoryWorldMap(
   ctx.fillStyle = '#94a3b8';
   ctx.fillText(`CONTINUES: ${story.continuesUsed}`, WORLD_WIDTH - 16, 38);
 
-  // 2. Moldura e viewport proporcional do Mapa-Múndi (world_map.jpeg)
+  // 2. Moldura e viewport proporcional do Mapa (world_map.jpeg ou underworld_map.jpeg)
   const { frameX, frameY, frameW, frameH, boxX, boxY, boxW, boxH, drawX, drawY, drawW, drawH } =
-    getStoryWorldMapRect(assets);
-  const worldMapImg = assets.getWorldMap();
+    getStoryWorldMapRect(assets, isUnderworld);
+  const mapImg = isUnderworld ? assets.getUnderworldMap() : assets.getWorldMap();
 
-  ctx.fillStyle = '#091524';
-  ctx.strokeStyle = '#334155';
+  ctx.fillStyle = isUnderworld ? '#140507' : '#091524';
+  ctx.strokeStyle = isUnderworld ? '#991b1b' : '#334155';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.roundRect(frameX, frameY, frameW, frameH, 10);
@@ -4761,21 +5023,25 @@ export function renderStoryWorldMap(
   ctx.roundRect(boxX, boxY, boxW, boxH, 7);
   ctx.clip();
 
-  if (worldMapImg) {
-    ctx.drawImage(worldMapImg, drawX, drawY, drawW, drawH);
-    // Vinheta leve para destacar marcadores e rota arcade
+  if (mapImg) {
+    ctx.drawImage(mapImg, drawX, drawY, drawW, drawH);
     const vignette = ctx.createRadialGradient(
       drawX + drawW / 2,
       drawY + drawH / 2,
-      drawW * 0.25,
+      drawW * 0.22,
       drawX + drawW / 2,
       drawY + drawH / 2,
       drawW * 0.65
     );
-    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vignette.addColorStop(1, 'rgba(5, 10, 20, 0.32)');
+    vignette.addColorStop(0, isUnderworld ? 'rgba(40, 0, 0, 0.06)' : 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(
+      1,
+      isUnderworld ? 'rgba(30, 2, 6, 0.56)' : 'rgba(5, 10, 20, 0.32)'
+    );
     ctx.fillStyle = vignette;
     ctx.fillRect(boxX, boxY, boxW, boxH);
+  } else if (isUnderworld) {
+    drawFallbackUnderworldMap(ctx, drawX, drawY, drawW, drawH, story);
   } else {
     drawFallbackVectorWorldMap(ctx, drawX, drawY, drawW, drawH, story);
   }
@@ -4785,32 +5051,64 @@ export function renderStoryWorldMap(
     y: drawY + coords.y * drawH,
   });
 
-  // Marcador discreto do país natal do jogador
-  const originPx = toPixel(story.playerOriginCoords);
+  // Marcador do ponto de partida (país natal no mundo normal, ou Portal abissal no Underworld)
+  const originPx = toPixel(isUnderworld ? story.underworldOriginCoords : story.playerOriginCoords);
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-  ctx.strokeStyle = '#38bdf8';
+  ctx.fillStyle = isUnderworld ? 'rgba(127, 29, 29, 0.92)' : 'rgba(15, 23, 42, 0.85)';
+  ctx.strokeStyle = isUnderworld ? '#f97316' : '#38bdf8';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(originPx.x, originPx.y, 9, 0, Math.PI * 2);
+  ctx.arc(originPx.x, originPx.y, isUnderworld ? 11 : 9, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = isUnderworld ? '#ffd166' : '#38bdf8';
   ctx.font = '900 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('★', originPx.x, originPx.y + 0.5);
+  ctx.fillText(isUnderworld ? '⚡' : '★', originPx.x, originPx.y + 0.5);
   ctx.restore();
 
-  // 3. Marcadores dos países (derrotados, futuros e destino atual)
-  for (const opp of story.opponents) {
+  // 3. Marcadores dos países / domínios (derrotados, superados/ignorados, futuros e destino atual)
+  for (const opp of activeRoster) {
     const pos = toPixel(opp.mapCoords);
 
-    if (opp.status === 'defeated') {
-      // País já vencido: marcador escuro com "X" vermelho
+    if (opp.status === 'skipped') {
+      // Chefe do Underworld pulado (jogador entrou direto em estágio superior)
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 15, 22, 0.84)';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '900 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('—', pos.x, pos.y);
+
+      const tagW = 78;
+      const tagH = 16;
+      const tagX = Math.max(boxX + 6, Math.min(boxX + boxW - tagW - 6, pos.x - tagW / 2));
+      const tagY = pos.y + 17;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(tagX, tagY, tagW, tagH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('SUPERADO', tagX + tagW / 2, tagY + tagH / 2 + 0.5);
+      ctx.restore();
+    } else if (opp.status === 'defeated') {
+      // País/chefe já vencido: marcador escuro com "X" vermelho
       ctx.save();
       ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      ctx.strokeStyle = '#64748b';
+      ctx.strokeStyle = isUnderworld ? '#f97316' : '#64748b';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, 13, 0, Math.PI * 2);
@@ -4828,17 +5126,18 @@ export function renderStoryWorldMap(
       ctx.stroke();
       ctx.restore();
     } else if (opp.status === 'pending') {
-      // País futuro: marcador discreto estilo alfinete
+      // País/chefe futuro: marcador discreto estilo alfinete
       ctx.save();
-      ctx.fillStyle = opp.isFinalBoss ? 'rgba(127, 29, 29, 0.85)' : 'rgba(15, 23, 42, 0.78)';
-      ctx.strokeStyle = opp.isFinalBoss ? '#f59e0b' : '#cbd5e1';
+      ctx.fillStyle =
+        isUnderworld || opp.isFinalBoss ? 'rgba(127, 29, 29, 0.9)' : 'rgba(15, 23, 42, 0.78)';
+      ctx.strokeStyle = isUnderworld ? '#ef4444' : opp.isFinalBoss ? '#f59e0b' : '#cbd5e1';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, opp.isFinalBoss ? 9.5 : 7, 0, Math.PI * 2);
+      ctx.arc(pos.x, pos.y, isUnderworld || opp.isFinalBoss ? 9.5 : 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = opp.isFinalBoss ? '#ffd166' : '#94a3b8';
+      ctx.fillStyle = isUnderworld || opp.isFinalBoss ? '#ffd166' : '#94a3b8';
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, 2.8, 0, Math.PI * 2);
       ctx.fill();
@@ -4986,7 +5285,47 @@ export function renderStoryWorldMap(
   const altitude = Math.sin(easedT * Math.PI);
   drawArcadeAirplane(ctx, planePos.x, planePos.y, planeAngle, altitude, story.animTime);
 
-  // 5. Banner dramático ao pousar: "PRÓXIMO DESAFIANTE: [NOME] - [PAÍS]"
+  // 5. Flash dramático e banner de abertura do Portal do Underworld
+  if (transition.portalIntro && transition.elapsed < 1.55) {
+    const flashAlpha = Math.max(0, 1 - transition.elapsed * 2.4);
+    if (flashAlpha > 0) {
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 240, 220, ${flashAlpha * 0.78})`;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.restore();
+    }
+
+    const portalBannerAlpha =
+      transition.elapsed < 1.2 ? 1 : Math.max(0, (1.55 - transition.elapsed) / 0.35);
+    ctx.save();
+    ctx.globalAlpha = portalBannerAlpha;
+    const pbW = Math.min(640, boxW - 24);
+    const pbH = 54;
+    const pbX = boxX + (boxW - pbW) / 2;
+    const pbY = boxY + 18;
+
+    ctx.fillStyle = 'rgba(28, 4, 8, 0.94)';
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(pbX, pbY, pbW, pbH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(
+      '⚡ UM PORTAL PARA O UNDERWORLD SE ABRIU! ⚡',
+      pbX + pbW / 2,
+      pbY + pbH / 2 + 0.5,
+      pbW - 24
+    );
+    ctx.restore();
+  }
+
+  // 6. Banner dramático ao pousar: "PRÓXIMO DESAFIANTE: [NOME] - [PAÍS]"
   if (transition.landed && currentOpp) {
     const bannerAlpha = Math.min(
       1,
@@ -5572,6 +5911,460 @@ export function renderStoryEndingScreen(
     ctx.fillRect(-w / 2, -h / 2, w, h);
     ctx.restore();
   }
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO HISTÓRIA — FINAL REAL ("SALVADOR DO MUNDO" — APÓS DERROTAR JARARACA)
+// ============================================================================
+function drawRaisedVictoryGlove(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  side: -1 | 1,
+  gloveColor: string,
+  wristbandColor: string,
+  t: number
+): void {
+  const bob = Math.sin(t * 5.2 + (side < 0 ? 0 : 0.7)) * 6;
+  const tilt = side * (0.18 + Math.sin(t * 5.2 + (side < 0 ? 0 : 0.7)) * 0.08);
+
+  ctx.save();
+  ctx.translate(x, y + bob);
+  ctx.rotate(tilt);
+
+  // Halo dourado atrás da luva erguida
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.22)';
+  ctx.beginPath();
+  ctx.arc(0, -14, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Munhequeira / punho
+  ctx.fillStyle = wristbandColor;
+  ctx.strokeStyle = '#1e1b08';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.roundRect(-14, 4, 28, 18, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Luva de boxe erguida
+  ctx.fillStyle = gloveColor;
+  ctx.beginPath();
+  ctx.roundRect(-21, -34, 42, 42, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  // Polegar lateral voltado para o retrato
+  ctx.beginPath();
+  ctx.ellipse(-side * 19, -12, 8, 13, side * 0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Brilho especular na luva
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(-6 * side, -22, 8, 5, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export function renderStoryRealEndingScreen(
+  ctx: CanvasRenderingContext2D,
+  story: StoryState,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const t = story.animTime;
+  const fighter = story.playerFighter;
+  const defeatedBosses = getDefeatedUnderworldBossNames(story);
+  const bossListText =
+    defeatedBosses.length > 0 ? defeatedBosses.join(', ') : 'Jararaca';
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // 1. Cenário celestial e dourado épico (contrastando com o Underworld)
+  const bg = ctx.createRadialGradient(
+    WORLD_WIDTH / 2,
+    210,
+    30,
+    WORLD_WIDTH / 2,
+    250,
+    WORLD_WIDTH * 0.72
+  );
+  bg.addColorStop(0, '#fffbeb');
+  bg.addColorStop(0.24, '#fde68a');
+  bg.addColorStop(0.55, '#d97706');
+  bg.addColorStop(0.82, '#1e3a8a');
+  bg.addColorStop(1, '#0f172a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Feixes de luz radiantes girando atrás do retrato central
+  ctx.save();
+  ctx.translate(WORLD_WIDTH / 2, 224);
+  const rayCount = 16;
+  for (let i = 0; i < rayCount; i++) {
+    const a = (i * Math.PI * 2) / rayCount + t * 0.22;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 251, 235, 0.2)' : 'rgba(254, 240, 138, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, WORLD_WIDTH * 0.75, a, a + Math.PI / rayCount);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Moldura externa dourada ornamentada
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(12, 12, WORLD_WIDTH - 24, WORLD_HEIGHT - 24);
+  ctx.strokeStyle = 'rgba(146, 64, 14, 0.75)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(18, 18, WORLD_WIDTH - 36, WORLD_HEIGHT - 36);
+
+  // Status de som
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#fecaca' : '#fef08a';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 28, 32);
+
+  // 2. Banner principal e subtítulo épico
+  ctx.textAlign = 'center';
+  const bannerW = 510;
+  const bannerH = 38;
+  const bannerX = (WORLD_WIDTH - bannerW) / 2;
+  const bannerY = 26;
+  const bannerGrad = ctx.createLinearGradient(bannerX, bannerY, bannerX + bannerW, bannerY);
+  bannerGrad.addColorStop(0, '#92400e');
+  bannerGrad.addColorStop(0.25, '#f59e0b');
+  bannerGrad.addColorStop(0.5, '#fef08a');
+  bannerGrad.addColorStop(0.75, '#f59e0b');
+  bannerGrad.addColorStop(1, '#92400e');
+  ctx.fillStyle = bannerGrad;
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 19);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#1e1b08';
+  ctx.fillText('★ FINAL REAL ALCANÇADO! ★', WORLD_WIDTH / 2, bannerY + bannerH / 2 + 1);
+
+  ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#1e1b08';
+  const subtitle = `${fighter.name.toUpperCase()} - O SALVADOR DO MUNDO!`;
+  ctx.strokeText(subtitle, WORLD_WIDTH / 2, 86, WORLD_WIDTH - 64);
+  ctx.fillStyle = '#fffbeb';
+  ctx.fillText(subtitle, WORLD_WIDTH / 2, 86, WORLD_WIDTH - 64);
+
+  // 3. Quadro Comemorativo Central + Coroa/Laurel + Luvas Erguidas em Vitória
+  const frameSize = 186;
+  const frameX = (WORLD_WIDTH - frameSize) / 2;
+  const frameY = 128;
+
+  // Luvas erguidas à esquerda e à direita do retrato
+  drawRaisedVictoryGlove(
+    ctx,
+    frameX - 74,
+    frameY + frameSize * 0.56,
+    -1,
+    fighter.visualStyle.gloveColor,
+    fighter.visualStyle.wristbandColor,
+    t
+  );
+  drawRaisedVictoryGlove(
+    ctx,
+    frameX + frameSize + 74,
+    frameY + frameSize * 0.56,
+    1,
+    fighter.visualStyle.gloveColor,
+    fighter.visualStyle.wristbandColor,
+    t
+  );
+
+  // Moldura ornamentada dourada tipo retrato histórico/arcade
+  ctx.save();
+  ctx.shadowColor = 'rgba(255, 251, 235, 0.85)';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = '#78350f';
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect(frameX - 10, frameY - 10, frameSize + 20, frameSize + 20, 14);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Ornamentos nos 4 cantos da moldura
+  const corners: Array<[number, number]> = [
+    [frameX - 8, frameY - 8],
+    [frameX + frameSize + 8, frameY - 8],
+    [frameX - 8, frameY + frameSize + 8],
+    [frameX + frameSize + 8, frameY + frameSize + 8],
+  ];
+  for (const [cx, cy] of corners) {
+    ctx.fillStyle = '#fef08a';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Retrato headWin do personagem escolhido
+  const winImg = assets.getHeadWin(fighter.id);
+  drawPostFightPortrait(ctx, winImg, fighter, frameX, frameY, frameSize, {
+    borderColor: '#f59e0b',
+    bgTop: '#1e293b',
+    bgBottom: '#0f172a',
+    facing: 1,
+  });
+
+  // Laurel dourado abraçando a base/laterais do quadro + Coroa no topo
+  const crownX = WORLD_WIDTH / 2;
+  const crownY = frameY - 16 + Math.sin(t * 4) * 3;
+  ctx.save();
+  ctx.translate(crownX, crownY);
+  // Ramos de louro dourados ao lado da coroa
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 3;
+  for (const side of [-1, 1] as const) {
+    ctx.beginPath();
+    ctx.arc(side * 28, 6, 18, side > 0 ? -Math.PI * 0.65 : Math.PI * 0.35, side > 0 ? Math.PI * 0.2 : Math.PI * 1.65);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-28, 10);
+  ctx.lineTo(-34, -14);
+  ctx.lineTo(-14, -2);
+  ctx.lineTo(0, -22);
+  ctx.lineTo(14, -2);
+  ctx.lineTo(34, -14);
+  ctx.lineTo(28, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(0, -4, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(-16, 1, 2.6, 0, Math.PI * 2);
+  ctx.arc(16, 1, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 4. Texto comemorativo
+  const msgBoxW = 708;
+  const msgBoxH = 54;
+  const msgBoxX = (WORLD_WIDTH - msgBoxW) / 2;
+  const msgBoxY = 334;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(msgBoxX, msgBoxY, msgBoxW, msgBoxH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#fef9c3';
+  const lines = wrapCanvasText(
+    ctx,
+    'O Underworld foi selado e a paz voltou aos ringues! Você superou os desafios ocultos e entrou para a história!',
+    msgBoxW - 32,
+    2
+  );
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], WORLD_WIDTH / 2, msgBoxY + 18 + i * 20);
+  }
+
+  // 5. Resumo da Campanha Secreta (Chefes Derrotados + Pontuação + KOs + Continues)
+  const sumW = 708;
+  const sumH = 74;
+  const sumX = (WORLD_WIDTH - sumW) / 2;
+  const sumY = 398;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(sumX, sumY, sumW, sumH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '800 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`CHEFES DERROTADOS: ${bossListText.toUpperCase()}`, WORLD_WIDTH / 2, sumY + 20, sumW - 24);
+
+  const statsRow = [
+    { label: 'PONTUAÇÃO TOTAL', value: String(story.totalScore), color: '#fef08a' },
+    { label: 'KOs', value: String(story.kos), color: '#38bdf8' },
+    { label: 'CONTINUES USADOS', value: String(story.continuesUsed), color: '#fb923c' },
+  ];
+  const statColW = sumW / statsRow.length;
+  for (let i = 0; i < statsRow.length; i++) {
+    const sx = sumX + statColW * i + statColW / 2;
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(statsRow[i].label, sx, sumY + 41);
+
+    ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = statsRow[i].color;
+    ctx.fillText(statsRow[i].value, sx, sumY + 59);
+  }
+
+  // 6. Botão de retorno ao Menu Principal
+  const btnW = 410;
+  const btnH = 40;
+  const btnX = (WORLD_WIDTH - btnW) / 2;
+  const btnY = 486;
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(btnX, btnY, btnW, btnH, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#1e1b08';
+  ctx.fillText('▶ VOLTAR AO MENU PRINCIPAL (ENTER / ESPAÇO)', WORLD_WIDTH / 2, btnY + btnH / 2 + 0.5);
+
+  // 7. Partículas douradas e confetes subindo na tela
+  for (let i = 0; i < 68; i++) {
+    const seed = i * 113.7;
+    const speedY = 42 + (i % 7) * 12;
+    const xBase = (seed * 23.1) % WORLD_WIDTH;
+    const x = (xBase + Math.sin(t * 2.1 + seed) * 24 + WORLD_WIDTH) % WORLD_WIDTH;
+    // Movimento ascendente contínuo
+    const rawY = (seed * 9.3 - t * speedY) % (WORLD_HEIGHT + 30);
+    const y = rawY < -15 ? rawY + WORLD_HEIGHT + 30 : rawY;
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (i % 3 === 0) {
+      // Partícula dourada brilhante
+      const r = 2.5 + (i % 3) * 1.4;
+      ctx.fillStyle = i % 6 === 0 ? '#fffbeb' : '#ffd166';
+      ctx.globalAlpha = 0.55 + Math.sin(t * 6 + seed) * 0.35;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Confete festivo girando enquanto sobe
+      ctx.rotate(t * (2.4 + (i % 4) * 0.6) + seed);
+      ctx.fillStyle = ENDING_CONFETTI_COLORS[i % ENDING_CONFETTI_COLORS.length];
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(-4, -2.5, 8, 5);
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// ============================================================================
+// FERRAMENTA DE DEPURAÇÃO (APENAS EM DEV) — OVERLAY DE LEVEL WARP (F9)
+// ============================================================================
+export interface DevWarpMenuItem {
+  id: 1 | 2 | 3 | 4 | 5;
+  label: string;
+}
+
+export const DEV_WARP_ITEMS: readonly DevWarpMenuItem[] = [
+  { id: 1, label: '[1] Warp: Underworld - El Primo (3 Chefes)' },
+  { id: 2, label: '[2] Warp: Underworld - Imoraes (2 Chefes)' },
+  { id: 3, label: '[3] Warp: Underworld - Jararaca (1 Chefe)' },
+  { id: 4, label: '[4] Testar Tela de Final Real (Salvador)' },
+  { id: 5, label: '[5] Testar Tela de Final Comum (Campeão)' },
+];
+
+export interface DevWarpOverlayLayout {
+  panelX: number;
+  panelY: number;
+  panelW: number;
+  panelH: number;
+  rows: Array<{ id: 1 | 2 | 3 | 4 | 5; x: number; y: number; w: number; h: number }>;
+}
+
+export function getDevWarpOverlayLayout(): DevWarpOverlayLayout {
+  const panelW = 342;
+  const panelH = 210;
+  const panelX = WORLD_WIDTH - panelW - 14;
+  const panelY = 14;
+  const rows = DEV_WARP_ITEMS.map((item, idx) => ({
+    id: item.id,
+    x: panelX + 10,
+    y: panelY + 34 + idx * 29,
+    w: panelW - 20,
+    h: 25,
+  }));
+  return { panelX, panelY, panelW, panelH, rows };
+}
+
+export function renderDevWarpOverlay(ctx: CanvasRenderingContext2D): void {
+  const layout = getDevWarpOverlayLayout();
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 12, 20, 0.92)';
+  ctx.strokeStyle = '#4ade80';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(layout.panelX, layout.panelY, layout.panelW, layout.panelH, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '900 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#4ade80';
+  ctx.fillText('⚙ DEV WARP MENU', layout.panelX + 12, layout.panelY + 18);
+
+  ctx.textAlign = 'right';
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('F9: fechar', layout.panelX + layout.panelW - 12, layout.panelY + 18);
+
+  for (let i = 0; i < layout.rows.length; i++) {
+    const row = layout.rows[i];
+    const item = DEV_WARP_ITEMS[i];
+
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(row.x, row.y, row.w, row.h, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = i < 3 ? '#fca5a5' : '#fef08a';
+    ctx.fillText(item.label, row.x + 8, row.y + row.h / 2 + 0.5, row.w - 16);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    'Em luta: F10 = K.O. Instantâneo · F11 = Especial 100%',
+    layout.panelX + layout.panelW / 2,
+    layout.panelY + layout.panelH - 14
+  );
 
   ctx.restore();
 }

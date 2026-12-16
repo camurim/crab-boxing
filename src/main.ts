@@ -23,6 +23,7 @@ import {
   WORLD_WIDTH,
   createInitialGameState,
   getFighterWinQuotes,
+  getPlayableFighters,
   stepGame,
   type FighterInput,
   type FighterProfile,
@@ -31,7 +32,9 @@ import {
   type PostFightState,
 } from './physics';
 import {
+  getDevWarpOverlayLayout,
   getStoryWorldMapRect,
+  renderDevWarpOverlay,
   renderGame,
   renderLanLobby,
   renderMainMenu,
@@ -39,6 +42,7 @@ import {
   renderSelectScreen,
   renderStoryContinueScreen,
   renderStoryEndingScreen,
+  renderStoryRealEndingScreen,
   renderStoryWorldMap,
   renderTournamentBracket,
   renderTournamentPodium,
@@ -50,10 +54,12 @@ import {
   type SelectScreenState,
 } from './renderer';
 import {
+  createEndingPreviewStoryState,
   createStoryContinueState,
   createStoryCpuController,
   createStoryMapTransition,
   createStoryState,
+  createUnderworldWarpStoryState,
   getCurrentStoryOpponent,
   recordStoryContinue,
   recordStoryVictory,
@@ -196,6 +202,16 @@ const P1_SPECIAL_CODES = new Set(['KeyE', 'ShiftLeft']);
 const P2_SPECIAL_CODES = new Set(['KeyK', 'ShiftRight']);
 const HOLD_FOR_SPECIAL_SECONDS = 0.35;
 const MENU_ITEM_COUNT = 5;
+
+/**
+ * Trava estrita de depuração: ativa APENAS em desenvolvimento (vite dev).
+ * No build de produção (vite build / binário Go), import.meta.env.DEV é substituído
+ * estaticamente por false, mantendo todos os menus e atalhos invisíveis e inativos.
+ */
+const IS_DEV_DEBUG =
+  import.meta.env.DEV === true &&
+  (typeof window === 'undefined' ||
+    new URLSearchParams(window.location.search).get('debug') !== '0');
 const TOURNAMENT_SUBMODES: readonly TournamentMode[] = ['local', 'lan_host', 'lan_client'];
 
 const VALID_ARM_TYPES = new Set(['sleeve', 'muscular', 'hairy', 'classic']);
@@ -216,6 +232,10 @@ function isOptionalMapCoords(v: unknown): boolean {
   return typeof obj.x === 'number' && typeof obj.y === 'number';
 }
 
+function isOptionalBoolean(v: unknown): boolean {
+  return v === undefined || typeof v === 'boolean';
+}
+
 function isValidFighterProfile(raw: unknown): raw is FighterProfile {
   if (!raw || typeof raw !== 'object') return false;
   const obj = raw as Record<string, unknown>;
@@ -224,6 +244,7 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     typeof obj.id === 'string' &&
     typeof obj.name === 'string' &&
     isOptionalString(obj.tagline) &&
+    isOptionalBoolean(obj.secret) &&
     isOptionalString(obj.countryName) &&
     isOptionalMapCoords(obj.mapCoords) &&
     isOptionalString(obj.headNormal) &&
@@ -313,6 +334,7 @@ type ScreenMode =
   | 'story_map'
   | 'story_continue'
   | 'story_ending'
+  | 'story_real_ending'
   | 'match'
   | 'post_fight'
   | 'tournament_setup'
@@ -408,9 +430,11 @@ function bootstrap(): void {
   syncMuteButton();
   syncGamepadBadge();
 
-  let roster: FighterProfile[] = [...DEFAULT_FIGHTER_PROFILES];
-  assets.preloadRoster(roster);
+  let allFighters: FighterProfile[] = [...DEFAULT_FIGHTER_PROFILES];
+  let roster: FighterProfile[] = getPlayableFighters(allFighters);
+  assets.preloadRoster(allFighters);
   assets.preloadWorldMap();
+  assets.preloadUnderworldMap();
 
   let screen: ScreenMode = 'menu';
 
@@ -465,6 +489,7 @@ function bootstrap(): void {
   let storyState: StoryState | null = null;
   let storyMapState: StoryMapTransitionState | null = null;
   let storyContinueState: StoryContinueState | null = null;
+  let devWarpMenuOpen = false;
   let cpuController: CpuControllerState = createCpuController(menuState.difficulty);
   let state: GameState = createInitialGameState([
     roster[selectState.p1Index],
@@ -898,8 +923,13 @@ function bootstrap(): void {
           ? 'lan_host'
           : 'local';
 
+    let storyUnderworldUnlocked = false;
+    let storyRealEndingUnlocked = false;
     if (selectState.mode === 'story' && storyState && winnerId === 1) {
-      recordStoryVictory(storyState, f1.score, winReason === 'ko');
+      const wasJararaca = currentStoryOpp?.fighter.id === 'jararaca';
+      const res = recordStoryVictory(storyState, f1.score, f2.score, winReason === 'ko');
+      storyUnderworldUnlocked = res.unlockedUnderworld;
+      storyRealEndingUnlocked = wasJararaca && storyState.realEndingUnlocked;
     }
 
     if (activeTournamentMatchId) {
@@ -935,6 +965,8 @@ function bootstrap(): void {
       selectedOption: 0,
       mode: pfMode,
       isGrandFinal: activeMatchIsGrandFinal || isStoryFinalBoss,
+      storyUnderworldUnlocked,
+      storyRealEndingUnlocked,
       tournamentAutoAdvanceTimer: 6.0,
     };
 
@@ -1008,8 +1040,13 @@ function bootstrap(): void {
     storyMapState = null;
     storyContinueState = null;
     storyState.animTime = 0;
-    screen = 'story_ending';
-    audio.playChampionFanfare();
+    if (storyState.realEndingUnlocked) {
+      screen = 'story_real_ending';
+      audio.playRealEndingFanfare();
+    } else {
+      screen = 'story_ending';
+      audio.playChampionFanfare();
+    }
   };
 
   const openStoryMapTransition = (): void => {
@@ -1025,6 +1062,9 @@ function bootstrap(): void {
     postFightState = null;
     storyMapState = transition;
     screen = 'story_map';
+    if (transition.portalIntro) {
+      audio.playUnderworldPortal();
+    }
     audio.startPlaneFlight(transition.flightDuration);
   };
 
@@ -1193,10 +1233,14 @@ function bootstrap(): void {
   };
 
   void loadFightersRoster().then((loaded) => {
-    roster = loaded;
+    allFighters = loaded;
+    const playable = getPlayableFighters(loaded);
+    if (playable.length >= 2) {
+      roster = playable;
+    }
     selectState.p1Index = selectState.p1Index % roster.length;
     selectState.p2Index = selectState.p2Index % roster.length;
-    assets.preloadRoster(roster);
+    assets.preloadRoster(allFighters);
   });
 
   const confirmPodiumAction = (): void => {
@@ -1252,9 +1296,40 @@ function bootstrap(): void {
     }
   };
 
+  const resolveDebugPlayerFighter = (): FighterProfile => {
+    if (storyState) {
+      return storyState.playerFighter;
+    }
+    if (screen === 'select' || screen === 'match') {
+      return roster[selectState.p1Index % roster.length];
+    }
+    return roster.find((f) => f.id === 'bigode') ?? roster[0];
+  };
+
+  const triggerDevWarpAction = (actionId: 1 | 2 | 3 | 4 | 5): void => {
+    if (!IS_DEV_DEBUG) return;
+    devWarpMenuOpen = false;
+    lanSession.disconnect();
+    tournamentLan.disconnect();
+    activeTournamentMatchId = null;
+    selectState.mode = 'story';
+    const playerFighter = resolveDebugPlayerFighter();
+
+    if (actionId === 1 || actionId === 2 || actionId === 3) {
+      const startBossIndex = (actionId - 1) as 0 | 1 | 2;
+      storyState = createUnderworldWarpStoryState(playerFighter, roster, allFighters, startBossIndex);
+      audio.playUiConfirm(true);
+      openStoryMapTransition();
+      return;
+    }
+
+    storyState = createEndingPreviewStoryState(playerFighter, roster, allFighters, actionId === 4);
+    openStoryEnding();
+  };
+
   const handleSelectConfirmStory = (): void => {
     const playerFighter = roster[selectState.p1Index % roster.length];
-    storyState = createStoryState(playerFighter, roster);
+    storyState = createStoryState(playerFighter, roster, allFighters);
     selectState.p1Ready = true;
     selectState.p2Ready = true;
     audio.playUiConfirm(true);
@@ -1308,6 +1383,57 @@ function bootstrap(): void {
     }
 
     // ------------------------------------------------------------------
+    // FERRAMENTAS OCULTAS DE DEPURAÇÃO (APENAS EM DEV — INATIVO EM PROD)
+    // ------------------------------------------------------------------
+    if (IS_DEV_DEBUG) {
+      if (event.code === 'F9') {
+        event.preventDefault();
+        devWarpMenuOpen = !devWarpMenuOpen;
+        audio.playUiMove();
+        return;
+      }
+      if (devWarpMenuOpen) {
+        const digitMap: Record<string, 1 | 2 | 3 | 4 | 5> = {
+          Digit1: 1,
+          Numpad1: 1,
+          Digit2: 2,
+          Numpad2: 2,
+          Digit3: 3,
+          Numpad3: 3,
+          Digit4: 4,
+          Numpad4: 4,
+          Digit5: 5,
+          Numpad5: 5,
+        };
+        const actionId = digitMap[event.code];
+        if (actionId) {
+          event.preventDefault();
+          triggerDevWarpAction(actionId);
+          return;
+        }
+      }
+      if (screen === 'match' && state.status === 'playing') {
+        if (event.code === 'F10') {
+          event.preventDefault();
+          state.fighters[0].score = 100;
+          state.status = 'ko';
+          state.winnerId = 1;
+          state.winReason = 'ko';
+          state.matchEndDelay = 0.25;
+          audio.playKoBellSequence();
+          return;
+        }
+        if (event.code === 'F11') {
+          event.preventDefault();
+          state.fighters[0].specialMeter = 100;
+          state.fighters[0].isSpecialReady = true;
+          audio.playUiConfirm(true);
+          return;
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
     // 1. MENU INICIAL
     // ------------------------------------------------------------------
     // Ferramenta rápida de calibração de coordenadas no Mapa-Múndi (dev)
@@ -1349,7 +1475,7 @@ function bootstrap(): void {
       return;
     }
 
-    if (screen === 'story_ending') {
+    if (screen === 'story_ending' || screen === 'story_real_ending') {
       if (event.code === 'Space' || event.code === 'Enter' || event.code === 'Escape') {
         audio.playUiConfirm(true);
         openMenu();
@@ -2076,18 +2202,34 @@ function bootstrap(): void {
   });
 
   canvas.addEventListener('click', (event: MouseEvent) => {
-    if (screen !== 'story_map') return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const wx = ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH;
     const wy = ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT;
-    const { drawX, drawY, drawW, drawH } = getStoryWorldMapRect(assets);
+
+    if (IS_DEV_DEBUG && devWarpMenuOpen) {
+      const layout = getDevWarpOverlayLayout();
+      for (const row of layout.rows) {
+        if (wx >= row.x && wx <= row.x + row.w && wy >= row.y && wy <= row.y + row.h) {
+          audio.unlock();
+          triggerDevWarpAction(row.id);
+          return;
+        }
+      }
+    }
+
+    if (screen !== 'story_map') return;
+    const isUnderworld = Boolean(storyMapState?.isUnderworld);
+    const { drawX, drawY, drawW, drawH } = getStoryWorldMapRect(assets, isUnderworld);
     if (wx < drawX || wx > drawX + drawW || wy < drawY || wy > drawY + drawH) {
       return;
     }
     const x = Number(((wx - drawX) / drawW).toFixed(2));
     const y = Number(((wy - drawY) / drawH).toFixed(2));
-    console.log('[Crab Boxing Map Calibration]', { x, y }, `mapCoords: ${JSON.stringify({ x, y })}`);
+    const tag = isUnderworld
+      ? '[Crab Boxing Underworld Calibration]'
+      : '[Crab Boxing Map Calibration]';
+    console.log(tag, { x, y }, `mapCoords: ${JSON.stringify({ x, y })}`);
   });
 
   const pollGamepadNavigation = (pad0: GamepadSnapshot, pad1: GamepadSnapshot): void => {
@@ -2120,7 +2262,7 @@ function bootstrap(): void {
       return;
     }
 
-    if (screen === 'story_ending') {
+    if (screen === 'story_ending' || screen === 'story_real_ending') {
       if (pad0.confirmPressed || pad0.startPressed || pad0.cancelPressed) {
         audio.playUiConfirm(true);
         openMenu();
@@ -2619,7 +2761,10 @@ function bootstrap(): void {
       if (menuState.noticeTimer > 0) {
         menuState.noticeTimer = Math.max(0, menuState.noticeTimer - frameDt);
       }
-      renderMainMenu(ctx, menuState, roster, assets, { muted: audio.muted });
+      renderMainMenu(ctx, menuState, roster, assets, {
+        muted: audio.muted,
+        devMode: IS_DEV_DEBUG,
+      });
     } else if (screen === 'lan_lobby') {
       lanLobbyState.animTime += frameDt;
       renderLanLobby(ctx, lanLobbyState, { muted: audio.muted });
@@ -2697,6 +2842,9 @@ function bootstrap(): void {
     } else if (screen === 'story_ending' && storyState) {
       storyState.animTime += frameDt;
       renderStoryEndingScreen(ctx, storyState, assets, { muted: audio.muted });
+    } else if (screen === 'story_real_ending' && storyState) {
+      storyState.animTime += frameDt;
+      renderStoryRealEndingScreen(ctx, storyState, assets, { muted: audio.muted });
     } else if (screen === 'post_fight' && postFightState) {
       postFightState.animTime += frameDt;
       if (
@@ -2714,7 +2862,7 @@ function bootstrap(): void {
         );
       }
       if (screen === 'post_fight' && postFightState) {
-        renderPostFightScreen(ctx, postFightState, roster, assets, { muted: audio.muted });
+        renderPostFightScreen(ctx, postFightState, allFighters, assets, { muted: audio.muted });
       }
     } else {
       if (grandFinalBannerTimer > 0) {
@@ -2812,7 +2960,11 @@ function bootstrap(): void {
         if (postFightState) {
           renderPostFightScreen(ctx, postFightState, roster, assets, { muted: audio.muted });
         }
-        requestAnimationFrame(frame);
+        if (IS_DEV_DEBUG && devWarpMenuOpen) {
+      renderDevWarpOverlay(ctx);
+    }
+
+    requestAnimationFrame(frame);
         return;
       }
 
@@ -2829,9 +2981,13 @@ function bootstrap(): void {
           ? 'CPU'
           : 'P2'
         : storyOpp
-          ? storyOpp.isFinalBoss
-            ? `CHEFE · ${storyOpp.countryName.toUpperCase()}`
-            : `EST. ${storyOpp.stageNumber} · ${storyOpp.countryName.toUpperCase()}`
+          ? storyState?.inUnderworld
+            ? storyOpp.isFinalBoss
+              ? `CHEFE SUPREMO · ${storyOpp.countryName.toUpperCase()}`
+              : `UNDERWORLD · ${storyOpp.countryName.toUpperCase()}`
+            : storyOpp.isFinalBoss
+              ? `CHEFE · ${storyOpp.countryName.toUpperCase()}`
+              : `EST. ${storyOpp.stageNumber} · ${storyOpp.countryName.toUpperCase()}`
           : selectState.mode === '1p_cpu'
             ? selectState.difficulty === 'profissional'
               ? 'CPU (PRO)'
@@ -2854,6 +3010,10 @@ function bootstrap(): void {
         isGrandFinal: activeMatchIsGrandFinal,
         grandFinalBannerTimer,
       });
+    }
+
+    if (IS_DEV_DEBUG && devWarpMenuOpen) {
+      renderDevWarpOverlay(ctx);
     }
 
     requestAnimationFrame(frame);

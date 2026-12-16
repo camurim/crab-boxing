@@ -50,7 +50,9 @@ function normalizeAssetPath(path: string): string {
 export class AssetManager {
   private readonly byFighterId = new Map<string, FighterAssetSlots>();
   private readonly worldMap: AssetSlot = createEmptySlot();
+  private readonly underworldMap: AssetSlot = createEmptySlot();
   private worldMapRequested = false;
+  private underworldMapRequested = false;
 
   public preloadWorldMap(path = 'world_map.jpeg'): void {
     if (this.worldMapRequested) {
@@ -62,6 +64,18 @@ export class AssetManager {
 
   public getWorldMap(): HTMLImageElement | null {
     return this.worldMap.loaded ? this.worldMap.img : null;
+  }
+
+  public preloadUnderworldMap(path = 'underworld_map.jpeg'): void {
+    if (this.underworldMapRequested) {
+      return;
+    }
+    this.underworldMapRequested = true;
+    this.loadSlot(this.underworldMap, path);
+  }
+
+  public getUnderworldMap(): HTMLImageElement | null {
+    return this.underworldMap.loaded ? this.underworldMap.img : null;
   }
 
   private loadSlot(slot: AssetSlot, path?: string): void {

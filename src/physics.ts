@@ -63,6 +63,9 @@ export type SpecialEffectType =
   | 'dash_retreat'
   | 'holy_beam'
   | 'coin_shower'
+  | 'comeback_uppercut'
+  | 'gavel_slam'
+  | 'crimson_vortex'
   | 'classic_burst';
 
 export interface SpecialConfig {
@@ -107,6 +110,7 @@ export interface FighterProfile {
   id: string;
   name: string;
   tagline?: string;
+  secret?: boolean;
   countryName?: string;
   mapCoords?: MapCoords;
   headNormal?: string;
@@ -126,6 +130,14 @@ export function getFighterWinQuotes(profile: FighterProfile): readonly string[] 
     return profile.winQuotes;
   }
   return DEFAULT_WIN_QUOTES;
+}
+
+export function getPlayableFighters(profiles: readonly FighterProfile[]): FighterProfile[] {
+  return profiles.filter((f) => !f.secret);
+}
+
+export function getSecretBosses(profiles: readonly FighterProfile[]): FighterProfile[] {
+  return profiles.filter((f) => Boolean(f.secret));
 }
 
 export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
@@ -393,6 +405,111 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       damagePoints: 8,
     },
   },
+  {
+    id: 'elprimo',
+    name: 'El Primo',
+    tagline: 'Caldeira',
+    secret: true,
+    countryName: 'Primeira Caldeira',
+    mapCoords: { x: 0.2, y: 0.7 },
+    headNormal: 'heads/elprimo_topdown.png',
+    headHit: 'heads/elprimo_hit.png',
+    headSelect: 'heads/elprimo_select.png',
+    headHud: 'heads/elprimo_hud.png',
+    headWin: 'heads/elprimo_win.png',
+    headLose: 'heads/elprimo_lose.png',
+    winQuotes: [
+      'Na Primeira Caldeira, toda virada termina em cinzas!',
+      'Você achou que estava vencendo? O Golpe da Virada nunca perdoa!',
+      'Bem-vindo ao Submundo... e fim da linha para você!',
+    ],
+    visualStyle: {
+      skinColor: '#e2ab83',
+      hairColor: '#262626',
+      headPlaceholder: 'classic',
+      armType: 'sleeve',
+      armColor: '#FFFFFF',
+      gloveColor: '#D92626',
+      wristbandColor: '#FFD700',
+      armScale: 1.15,
+    },
+    special: {
+      name: 'Golpe da Virada',
+      effectType: 'comeback_uppercut',
+      color: '#FFD700',
+      damagePoints: 12,
+    },
+  },
+  {
+    id: 'imoraes',
+    name: 'Imoraes',
+    tagline: 'Toga de Ferro',
+    secret: true,
+    countryName: 'Salões da Injustiça',
+    mapCoords: { x: 0.77, y: 0.58 },
+    headNormal: 'heads/imoraes_topdown.png',
+    headHit: 'heads/imoraes_hit.png',
+    headSelect: 'heads/imoraes_select.png',
+    headHud: 'heads/imoraes_hud.png',
+    headWin: 'heads/imoraes_win.png',
+    headLose: 'heads/imoraes_lose.png',
+    winQuotes: [
+      'Decisão monocrática: você está suspenso deste ringue em 24 horas!',
+      'Nos Salões da Injustiça, não existe recurso contra o meu martelo!',
+      'Sentença definitiva e irrecorrível: derrota absoluta!',
+    ],
+    visualStyle: {
+      skinColor: '#e5b899',
+      hairColor: '#1a1a1a',
+      headPlaceholder: 'classic',
+      armType: 'sleeve',
+      armColor: '#1A1A1A',
+      gloveColor: '#D92626',
+      wristbandColor: '#F8FAFC',
+      armScale: 1.18,
+    },
+    special: {
+      name: 'Soco Monocrático',
+      effectType: 'gavel_slam',
+      color: '#FF3B30',
+      damagePoints: 14,
+    },
+  },
+  {
+    id: 'jararaca',
+    name: 'Jararaca',
+    tagline: 'Soberano Rubro',
+    secret: true,
+    countryName: 'Trono da Iniquidade',
+    mapCoords: { x: 0.5, y: 0.25 },
+    headNormal: 'heads/jararaca_topdown.png',
+    headHit: 'heads/jararaca_hit.png',
+    headSelect: 'heads/jararaca_select.png',
+    headHud: 'heads/jararaca_hud.png',
+    headWin: 'heads/jararaca_win.png',
+    headLose: 'heads/jararaca_lose.png',
+    winQuotes: [
+      'No Trono da Iniquidade, o bote da Jararaca é fatal!',
+      'Ninguém derruba o soberano do Submundo — companheiro nenhum escapa!',
+      'O Soco Bolivariano esmagou sua última esperança!',
+    ],
+    visualStyle: {
+      skinColor: '#e0ae8a',
+      hairColor: '#cbd5e1',
+      headPlaceholder: 'wild_beard',
+      armType: 'sleeve',
+      armColor: '#D92626',
+      gloveColor: '#F5F5F5',
+      wristbandColor: '#FFD700',
+      armScale: 1.2,
+    },
+    special: {
+      name: 'Soco Bolivariano',
+      effectType: 'crimson_vortex',
+      color: '#FF1744',
+      damagePoints: 16,
+    },
+  },
 ];
 
 export interface Vec2 {
@@ -446,6 +563,8 @@ export interface PostFightState {
   selectedOption: number;
   mode: PostFightMode;
   isGrandFinal: boolean;
+  storyUnderworldUnlocked?: boolean;
+  storyRealEndingUnlocked?: boolean;
   tournamentAutoAdvanceTimer: number;
 }
 
@@ -1162,7 +1281,10 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       }
 
       const knockSpeed =
-        special.effectType === 'roar_heavy'
+        special.effectType === 'roar_heavy' ||
+        special.effectType === 'gavel_slam' ||
+        special.effectType === 'comeback_uppercut' ||
+        special.effectType === 'crimson_vortex'
           ? FIGHTER_CONSTANTS.roarHeavyKnockbackSpeed
           : FIGHTER_CONSTANTS.specialKnockbackSpeed;
       defender.knockbackVx = attacker.facing * knockSpeed;
@@ -1178,8 +1300,18 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       // Defensor ganha carga de virada ao levar golpe
       addSpecialMeter(defender, FIGHTER_CONSTANTS.specialGainTakenHit, state);
 
-      state.shakeTimer = special.effectType === 'roar_heavy' ? 0.34 : 0.28;
-      state.shakeIntensity = special.effectType === 'roar_heavy' ? 14 : 11;
+      state.shakeTimer =
+        special.effectType === 'gavel_slam'
+          ? 0.44
+          : special.effectType === 'roar_heavy' || special.effectType === 'crimson_vortex'
+            ? 0.36
+            : 0.28;
+      state.shakeIntensity =
+        special.effectType === 'gavel_slam'
+          ? 19
+          : special.effectType === 'roar_heavy' || special.effectType === 'crimson_vortex'
+            ? 15
+            : 11;
 
       state.floatingEffects.push({
         x: defGeom.nose.x,
@@ -1196,7 +1328,14 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         x: defGeom.nose.x,
         y: defGeom.nose.y,
         color: special.color,
-        radius: special.effectType === 'roar_heavy' ? 46 : 38,
+        radius:
+          special.effectType === 'gavel_slam'
+            ? 54
+            : special.effectType === 'roar_heavy' ||
+                special.effectType === 'comeback_uppercut' ||
+                special.effectType === 'crimson_vortex'
+              ? 46
+              : 38,
         elapsed: 0,
         duration: 0.26,
       });

@@ -169,6 +169,27 @@ export class ArcadeAudio {
     this.tone(ctx, now + 0.11, 1174.66, 1174.66, 0.34, 'triangle', 0.11);
   }
 
+  /** Trovão dramático + grave profundo ao abrir o portal secreto para o Underworld. */
+  public playUnderworldPortal(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Clarão / trovão inicial
+    this.filteredNoise(ctx, now, 0.65, 'lowpass', 620, 0.9, 0.34);
+    this.filteredNoise(ctx, now + 0.06, 0.45, 'bandpass', 1100, 1.2, 0.18);
+
+    // Sub-grave abissal descendente
+    this.tone(ctx, now, 110, 34, 0.9, 'sawtooth', 0.22);
+    this.tone(ctx, now + 0.04, 73.42, 28, 0.95, 'sine', 0.28);
+
+    // Acorde sombrio diminuto (D3 + F3 + Ab3 + B3)
+    const darkChord = [146.83, 174.61, 207.65, 246.94];
+    for (let i = 0; i < darkChord.length; i++) {
+      this.tone(ctx, now + 0.12 + i * 0.05, darkChord[i], darkChord[i] * 0.96, 0.72, 'sawtooth', 0.075);
+    }
+  }
+
   public playUiMove(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -234,6 +255,48 @@ export class ArcadeAudio {
     const chordStart = now + 0.68;
     for (const freq of [523.25, 659.25, 783.99]) {
       this.tone(ctx, chordStart, freq, freq, 0.68, 'triangle', 0.09);
+    }
+  }
+
+  /** Fanfarra triunfal estendida estilo 16-bit para o Final Real ("Salvador do Mundo"). */
+  public playRealEndingFanfare(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Frase 1: Chamada heroica (C5 -> E5 -> G5 -> C6)
+    // Frase 2: Ascensão gloriosa (A5 -> B5 -> C6 -> D6 -> E6 -> C6 -> G6)
+    const melody: Array<{ freq: number; offset: number; dur: number; vol: number }> = [
+      { freq: 523.25, offset: 0.0, dur: 0.14, vol: 0.14 },
+      { freq: 659.25, offset: 0.13, dur: 0.14, vol: 0.14 },
+      { freq: 783.99, offset: 0.26, dur: 0.14, vol: 0.15 },
+      { freq: 1046.5, offset: 0.39, dur: 0.32, vol: 0.17 },
+
+      { freq: 880.0, offset: 0.74, dur: 0.15, vol: 0.15 },
+      { freq: 987.77, offset: 0.89, dur: 0.15, vol: 0.15 },
+      { freq: 1046.5, offset: 1.04, dur: 0.22, vol: 0.16 },
+      { freq: 1174.66, offset: 1.26, dur: 0.16, vol: 0.16 },
+      { freq: 1318.51, offset: 1.42, dur: 0.28, vol: 0.17 },
+      { freq: 1046.5, offset: 1.72, dur: 0.16, vol: 0.15 },
+      { freq: 1567.98, offset: 1.88, dur: 0.95, vol: 0.19 },
+    ];
+
+    for (const n of melody) {
+      this.tone(ctx, now + n.offset, n.freq, n.freq * 1.001, n.dur, 'square', n.vol * 0.52);
+      this.tone(ctx, now + n.offset, n.freq * 0.5, n.freq * 0.5, n.dur, 'triangle', n.vol * 0.62);
+    }
+
+    // Acorde celestial sustentado no clímax (C4 + G4 + C5 + E5 + G5 + C6)
+    const climax = now + 1.88;
+    const chord = [261.63, 392.0, 523.25, 659.25, 783.99, 1046.5];
+    for (let i = 0; i < chord.length; i++) {
+      this.tone(ctx, climax + i * 0.025, chord[i], chord[i], 1.15, 'triangle', 0.085);
+    }
+
+    // Brilhos cintilantes finais
+    const sparkles = [1567.98, 2093.0, 2637.02];
+    for (let i = 0; i < sparkles.length; i++) {
+      this.tone(ctx, climax + 0.18 + i * 0.09, sparkles[i], sparkles[i] * 1.01, 0.35, 'sine', 0.065);
     }
   }
 
@@ -384,6 +447,31 @@ export class ArcadeAudio {
         for (let i = 0; i < chord.length; i++) {
           this.tone(ctx, now + i * 0.04, chord[i], chord[i] * 1.004, 0.58, 'sine', 0.09);
           this.tone(ctx, now + i * 0.04, chord[i] * 0.5, chord[i] * 0.5, 0.52, 'triangle', 0.05);
+        }
+        break;
+      }
+      case 'comeback_uppercut': {
+        // El Primo ("Golpe da Virada"): espiral ascendente + gancho explosivo
+        this.tone(ctx, now, 240, 1180, 0.28, 'sawtooth', 0.14);
+        this.tone(ctx, now + 0.08, 440, 1480, 0.22, 'triangle', 0.13);
+        this.filteredNoise(ctx, now, 0.3, 'bandpass', 960, 1.1, 0.2);
+        break;
+      }
+      case 'gavel_slam': {
+        // Imoraes ("Soco Monocrático"): martelada grave de sentença + eco metálico
+        this.tone(ctx, now, 130, 38, 0.42, 'sawtooth', 0.22);
+        this.tone(ctx, now, 220, 55, 0.28, 'square', 0.15);
+        this.filteredNoise(ctx, now, 0.24, 'lowpass', 420, 1.0, 0.28);
+        this.tone(ctx, now + 0.12, 92, 42, 0.32, 'sine', 0.24);
+        break;
+      }
+      case 'crimson_vortex': {
+        // Jararaca ("Soco Bolivariano"): vórtice rubro veloz + brilhos de estrelas douradas
+        this.filteredNoise(ctx, now, 0.38, 'bandpass', 780, 1.3, 0.24);
+        this.tone(ctx, now, 170, 680, 0.3, 'sawtooth', 0.15);
+        const stars = [783.99, 1046.5, 1318.51, 1567.98];
+        for (let i = 0; i < stars.length; i++) {
+          this.tone(ctx, now + 0.06 + i * 0.045, stars[i], stars[i] * 1.02, 0.16, 'triangle', 0.09);
         }
         break;
       }

@@ -9,7 +9,10 @@ import type { FighterProfile, MapCoords } from './physics';
 /** Lutador que atua como Chefe Final ("Grand Master") por padrão no Modo História. */
 export const STORY_BOSS_ID = 'bigode';
 
-export type StoryStageStatus = 'pending' | 'current' | 'defeated';
+/** Ordem canônica dos 3 Chefes Secretos do Underworld. */
+export const UNDERWORLD_BOSS_ORDER: readonly string[] = ['elprimo', 'imoraes', 'jararaca'];
+
+export type StoryStageStatus = 'pending' | 'current' | 'defeated' | 'skipped';
 
 export interface StoryStageDifficulty {
   /** Índice do estágio (1 a 6). */
@@ -159,6 +162,79 @@ export const STORY_STAGE_DIFFICULTIES: readonly StoryStageDifficulty[] = [
   },
 ];
 
+/**
+ * Progressão crescente de dificuldade da IA dos 3 Chefes do Underworld
+ * (mais desafiadores que os lutadores regulares, do El Primo até o Jararaca).
+ */
+export const UNDERWORLD_BOSS_DIFFICULTIES: readonly StoryStageDifficulty[] = [
+  {
+    stageIndex: 1,
+    title: 'UNDERWORLD I · PRIMEIRA CALDEIRA',
+    baseDifficulty: 'profissional',
+    config: {
+      reactionInterval: 0.048,
+      punchMinInterval: 0.16,
+      punchProbability: 0.92,
+      specialProbability: 1.0,
+      aimOffsetRangeY: 2.0,
+      aimDeadzoneY: 4.5,
+      aimToleranceY: 14,
+      preferredRangeMin: 70,
+      preferredRangeMax: 100,
+      retreatDurationMin: 0.15,
+      retreatDurationMax: 0.25,
+      escapeMargin: 92,
+      escapeDuration: 0.44,
+      dodgeChance: 0.66,
+      strafeFrequency: 3.35,
+    },
+  },
+  {
+    stageIndex: 2,
+    title: 'UNDERWORLD II · SALÕES DA INJUSTIÇA',
+    baseDifficulty: 'profissional',
+    config: {
+      reactionInterval: 0.04,
+      punchMinInterval: 0.14,
+      punchProbability: 0.95,
+      specialProbability: 1.0,
+      aimOffsetRangeY: 1.4,
+      aimDeadzoneY: 4.0,
+      aimToleranceY: 13.5,
+      preferredRangeMin: 68,
+      preferredRangeMax: 96,
+      retreatDurationMin: 0.13,
+      retreatDurationMax: 0.22,
+      escapeMargin: 96,
+      escapeDuration: 0.46,
+      dodgeChance: 0.72,
+      strafeFrequency: 3.65,
+    },
+  },
+  {
+    stageIndex: 3,
+    title: 'CHEFE SUPREMO · TRONO DA INIQUIDADE',
+    baseDifficulty: 'profissional',
+    config: {
+      reactionInterval: 0.032,
+      punchMinInterval: 0.12,
+      punchProbability: 0.98,
+      specialProbability: 1.0,
+      aimOffsetRangeY: 0.8,
+      aimDeadzoneY: 3.2,
+      aimToleranceY: 13,
+      preferredRangeMin: 64,
+      preferredRangeMax: 92,
+      retreatDurationMin: 0.11,
+      retreatDurationMax: 0.19,
+      escapeMargin: 100,
+      escapeDuration: 0.48,
+      dodgeChance: 0.78,
+      strafeFrequency: 4.0,
+    },
+  },
+];
+
 export interface StoryOpponentEntry {
   fighter: FighterProfile;
   /** Número do estágio (1-based: 1..opponents.length). */
@@ -174,8 +250,19 @@ export interface StoryState {
   playerOriginCountry: string;
   playerOriginCoords: MapCoords;
   opponents: StoryOpponentEntry[];
-  /** Índice 0-based do oponente atual (0 até opponents.length - 1). */
+  /** Índice 0-based do oponente regular atual (0 até opponents.length - 1). */
   currentStage: number;
+  /** Verdadeiro quando o portal do Underworld foi desbloqueado pela regra do Dobro de Pontos. */
+  inUnderworld: boolean;
+  /** Sinalizador transitório para disparar flash/trovão e banner de abertura do portal na entrada do Underworld. */
+  underworldTriggeredJustNow: boolean;
+  /** Os 3 chefes secretos do Underworld em ordem fixa: El Primo -> Imoraes -> Jararaca. */
+  underworldBosses: StoryOpponentEntry[];
+  /** Índice 0-based do chefe atual em underworldBosses (-1 enquanto fora do Underworld). */
+  underworldStage: number;
+  underworldOriginCoords: MapCoords;
+  /** Verdadeiro quando o jogador derrotou Jararaca no Trono da Iniquidade (Final Real). */
+  realEndingUnlocked: boolean;
   totalScore: number;
   wins: number;
   kos: number;
@@ -245,11 +332,18 @@ export function getStoryStageDifficulty(
  * - Sorteia aleatoriamente a ordem dos desafiantes (estilo Street Fighter II),
  *   mantendo o Bigode (Bigodestão) como Chefe Final por último (ou o último sorteado caso o jogador escolha Bigode).
  */
+const UNDERWORLD_FALLBACK_COORDS: Record<string, MapCoords> = {
+  elprimo: { x: 0.2, y: 0.7 },
+  imoraes: { x: 0.77, y: 0.58 },
+  jararaca: { x: 0.5, y: 0.25 },
+};
+
 export function createStoryState(
   playerFighter: FighterProfile,
-  roster: readonly FighterProfile[]
+  roster: readonly FighterProfile[],
+  allFighters?: readonly FighterProfile[]
 ): StoryState {
-  const others = roster.filter((f) => f.id !== playerFighter.id);
+  const others = roster.filter((f) => !f.secret && f.id !== playerFighter.id);
   const worldWarriors = others.filter((f) => Boolean(f.countryName && f.mapCoords));
   const pool = worldWarriors.length >= 2 ? worldWarriors : others;
 
@@ -266,12 +360,38 @@ export function createStoryState(
     status: idx === 0 ? 'current' : 'pending',
   }));
 
+  const sourceForBosses = allFighters ?? roster;
+  const secretList: FighterProfile[] = [];
+  for (const bossId of UNDERWORLD_BOSS_ORDER) {
+    const found = sourceForBosses.find((f) => f.id === bossId);
+    if (found) {
+      secretList.push(found);
+    }
+  }
+  const underworldBosses: StoryOpponentEntry[] = secretList.map((fighter, idx) => ({
+    fighter,
+    stageNumber: idx + 1,
+    countryName: resolveCountryName(fighter),
+    mapCoords:
+      fighter.mapCoords ??
+      UNDERWORLD_FALLBACK_COORDS[fighter.id] ??
+      FALLBACK_COORDS[idx % FALLBACK_COORDS.length],
+    isFinalBoss: idx === secretList.length - 1,
+    status: 'pending',
+  }));
+
   return {
     playerFighter,
     playerOriginCountry: resolveCountryName(playerFighter),
     playerOriginCoords: resolveMapCoords(playerFighter, 0),
     opponents,
     currentStage: 0,
+    inUnderworld: false,
+    underworldTriggeredJustNow: false,
+    underworldBosses,
+    underworldStage: -1,
+    underworldOriginCoords: { x: 0.48, y: 0.9 },
+    realEndingUnlocked: false,
     totalScore: 0,
     wins: 0,
     kos: 0,
@@ -283,48 +403,119 @@ export function createStoryState(
 }
 
 export function getCurrentStoryOpponent(story: StoryState): StoryOpponentEntry | null {
-  if (story.completed || story.currentStage < 0 || story.currentStage >= story.opponents.length) {
+  if (story.completed) {
+    return null;
+  }
+  if (story.inUnderworld) {
+    if (story.underworldStage < 0 || story.underworldStage >= story.underworldBosses.length) {
+      return null;
+    }
+    return story.underworldBosses[story.underworldStage];
+  }
+  if (story.currentStage < 0 || story.currentStage >= story.opponents.length) {
     return null;
   }
   return story.opponents[story.currentStage];
 }
 
-export function createStoryCpuController(story: StoryState): CpuControllerState {
+export function getCurrentStoryStageDifficulty(story: StoryState): StoryStageDifficulty {
+  if (story.inUnderworld) {
+    const idx = Math.max(
+      0,
+      Math.min(UNDERWORLD_BOSS_DIFFICULTIES.length - 1, story.underworldStage)
+    );
+    return UNDERWORLD_BOSS_DIFFICULTIES[idx];
+  }
   const current = getCurrentStoryOpponent(story);
   const stageNumber = current ? current.stageNumber : story.opponents.length;
-  const stageDiff = getStoryStageDifficulty(stageNumber, story.opponents.length);
+  return getStoryStageDifficulty(stageNumber, story.opponents.length);
+}
+
+export function createStoryCpuController(story: StoryState): CpuControllerState {
+  const stageDiff = getCurrentStoryStageDifficulty(story);
   return createCpuController(stageDiff.baseDifficulty, stageDiff.config);
 }
 
 /**
- * Registra vitória no estágio atual, acumula estatísticas e avança para o próximo país.
+ * Registra vitória no estágio atual, avalia a regra secreta do "Dobro de Pontos" para o Underworld
+ * e avança para o próximo país ou chefe secreto.
  */
 export function recordStoryVictory(
   story: StoryState,
-  pointsScored: number,
+  playerScore: number,
+  opponentScore: number,
   wasKo: boolean
-): { advanced: boolean; campaignCompleted: boolean } {
+): { advanced: boolean; campaignCompleted: boolean; unlockedUnderworld: boolean } {
   const current = getCurrentStoryOpponent(story);
   if (!current) {
-    return { advanced: false, campaignCompleted: story.completed };
+    return { advanced: false, campaignCompleted: story.completed, unlockedUnderworld: false };
   }
 
   current.status = 'defeated';
-  story.totalScore += Math.max(0, pointsScored);
+  story.totalScore += Math.max(0, playerScore);
   story.wins += 1;
   if (wasKo) {
     story.kos += 1;
   }
   story.lastMatchWon = true;
 
-  if (story.currentStage + 1 >= story.opponents.length) {
+  // Já dentro do Underworld: avança El Primo -> Imoraes -> Jararaca
+  if (story.inUnderworld) {
+    story.underworldTriggeredJustNow = false;
+    if (current.fighter.id === 'jararaca') {
+      story.realEndingUnlocked = true;
+    }
+    if (story.underworldStage + 1 >= story.underworldBosses.length) {
+      story.completed = true;
+      return { advanced: false, campaignCompleted: true, unlockedUnderworld: false };
+    }
+    story.underworldStage += 1;
+    story.underworldBosses[story.underworldStage].status = 'current';
+    return { advanced: true, campaignCompleted: false, unlockedUnderworld: false };
+  }
+
+  // Regra do Dobro de Pontos (playerScore >= opponentScore * 2) nos 3 últimos oponentes regulares
+  const totalRegular = story.opponents.length;
+  const idx = story.currentStage;
+  const hasDoubleScore = playerScore > 0 && playerScore >= opponentScore * 2;
+  if (hasDoubleScore && story.underworldBosses.length > 0) {
+    let startBossIdx = -1;
+    if (idx === totalRegular - 3) {
+      // Antepenúltimo -> enfrenta os 3 chefes: [El Primo, Imoraes, Jararaca]
+      startBossIdx = 0;
+    } else if (idx === totalRegular - 2) {
+      // Penúltimo -> enfrenta 2 chefes: [Imoraes, Jararaca]
+      startBossIdx = Math.min(1, story.underworldBosses.length - 1);
+    } else if (idx === totalRegular - 1) {
+      // Último regular -> enfrenta apenas o chefe final: [Jararaca]
+      startBossIdx = story.underworldBosses.length - 1;
+    }
+
+    if (startBossIdx >= 0) {
+      story.inUnderworld = true;
+      story.underworldTriggeredJustNow = true;
+      story.underworldStage = startBossIdx;
+      for (let i = 0; i < story.underworldBosses.length; i++) {
+        if (i < startBossIdx) {
+          story.underworldBosses[i].status = 'skipped';
+        } else if (i === startBossIdx) {
+          story.underworldBosses[i].status = 'current';
+        } else {
+          story.underworldBosses[i].status = 'pending';
+        }
+      }
+      return { advanced: true, campaignCompleted: false, unlockedUnderworld: true };
+    }
+  }
+
+  if (story.currentStage + 1 >= totalRegular) {
     story.completed = true;
-    return { advanced: false, campaignCompleted: true };
+    return { advanced: false, campaignCompleted: true, unlockedUnderworld: false };
   }
 
   story.currentStage += 1;
   story.opponents[story.currentStage].status = 'current';
-  return { advanced: true, campaignCompleted: false };
+  return { advanced: true, campaignCompleted: false, unlockedUnderworld: false };
 }
 
 /**
@@ -336,6 +527,8 @@ export function recordStoryContinue(story: StoryState): void {
 }
 
 export interface StoryMapTransitionState {
+  isUnderworld: boolean;
+  portalIntro: boolean;
   fromCoords: MapCoords;
   fromCountry: string;
   toCoords: MapCoords;
@@ -352,8 +545,33 @@ export function createStoryMapTransition(story: StoryState): StoryMapTransitionS
   if (!current) {
     return null;
   }
+
+  if (story.inUnderworld) {
+    const portalIntro = story.underworldTriggeredJustNow;
+    story.underworldTriggeredJustNow = false;
+    const prevBoss =
+      !portalIntro && story.underworldStage > 0
+        ? story.underworldBosses[story.underworldStage - 1]
+        : null;
+    return {
+      isUnderworld: true,
+      portalIntro,
+      fromCoords: prevBoss ? prevBoss.mapCoords : story.underworldOriginCoords,
+      fromCountry: prevBoss ? prevBoss.countryName : 'Portal do Underworld',
+      toCoords: current.mapCoords,
+      toCountry: current.countryName,
+      flightDuration: portalIntro ? 3.2 : 2.8,
+      arrivalBannerDuration: 1.25,
+      elapsed: 0,
+      landed: false,
+      landingFlash: 0,
+    };
+  }
+
   const prevOpp = story.currentStage > 0 ? story.opponents[story.currentStage - 1] : null;
   return {
+    isUnderworld: false,
+    portalIntro: false,
     fromCoords: prevOpp ? prevOpp.mapCoords : story.playerOriginCoords,
     fromCountry: prevOpp ? prevOpp.countryName : story.playerOriginCountry,
     toCoords: current.mapCoords,
@@ -384,6 +602,97 @@ export function createStoryContinueState(): StoryContinueState {
     gameOverTimer: 2.5,
     animTime: 0,
   };
+}
+
+export function getDefeatedUnderworldBossNames(story: StoryState): string[] {
+  return story.underworldBosses
+    .filter((b) => b.status === 'defeated')
+    .map((b) => b.fighter.name);
+}
+
+/**
+ * Helper de depuração (DEV): cria um estado do Modo História já pronto na abertura
+ * do portal do Underworld a partir do chefe desejado (0 = El Primo, 1 = Imoraes, 2 = Jararaca).
+ */
+export function createUnderworldWarpStoryState(
+  playerFighter: FighterProfile,
+  roster: readonly FighterProfile[],
+  allFighters: readonly FighterProfile[],
+  startBossIndex: 0 | 1 | 2
+): StoryState {
+  const story = createStoryState(playerFighter, roster, allFighters);
+  const clampedStart = Math.max(0, Math.min(story.underworldBosses.length - 1, startBossIndex));
+  const regularDefeatedCount = Math.max(
+    1,
+    story.opponents.length - (story.underworldBosses.length - clampedStart)
+  );
+
+  for (let i = 0; i < story.opponents.length; i++) {
+    story.opponents[i].status = i < regularDefeatedCount ? 'defeated' : 'pending';
+  }
+  story.currentStage = Math.min(story.opponents.length - 1, regularDefeatedCount - 1);
+  story.wins = regularDefeatedCount;
+  story.kos = Math.min(regularDefeatedCount, 2);
+  story.totalScore = regularDefeatedCount * 100;
+  story.inUnderworld = true;
+  story.underworldTriggeredJustNow = true;
+  story.underworldStage = clampedStart;
+  story.completed = false;
+  story.realEndingUnlocked = false;
+
+  for (let i = 0; i < story.underworldBosses.length; i++) {
+    if (i < clampedStart) {
+      story.underworldBosses[i].status = 'skipped';
+    } else if (i === clampedStart) {
+      story.underworldBosses[i].status = 'current';
+    } else {
+      story.underworldBosses[i].status = 'pending';
+    }
+  }
+
+  return story;
+}
+
+/**
+ * Helper de depuração (DEV): cria um estado finalizado para testar diretamente
+ * a tela de Final Real ("Salvador do Mundo") ou a tela de Final Comum (Campeão Mundial).
+ */
+export function createEndingPreviewStoryState(
+  playerFighter: FighterProfile,
+  roster: readonly FighterProfile[],
+  allFighters: readonly FighterProfile[],
+  realEnding: boolean
+): StoryState {
+  const story = createStoryState(playerFighter, roster, allFighters);
+  for (const opp of story.opponents) {
+    opp.status = 'defeated';
+  }
+  story.currentStage = Math.max(0, story.opponents.length - 1);
+  story.completed = true;
+  story.lastMatchWon = true;
+
+  if (realEnding) {
+    story.inUnderworld = true;
+    story.underworldTriggeredJustNow = false;
+    story.underworldStage = Math.max(0, story.underworldBosses.length - 1);
+    for (const boss of story.underworldBosses) {
+      boss.status = 'defeated';
+    }
+    story.realEndingUnlocked = true;
+    story.wins = story.opponents.length + story.underworldBosses.length;
+    story.kos = 5;
+    story.totalScore = 760;
+    story.continuesUsed = 0;
+  } else {
+    story.inUnderworld = false;
+    story.realEndingUnlocked = false;
+    story.wins = story.opponents.length;
+    story.kos = 3;
+    story.totalScore = 540;
+    story.continuesUsed = 1;
+  }
+
+  return story;
 }
 
 export function getStoryRank(story: StoryState): { grade: 'S' | 'A' | 'B' | 'C'; title: string } {
