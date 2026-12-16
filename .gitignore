@@ -25,3 +25,19 @@ Thumbs.db
 dist-release/
 *.zip
 *.tar.gz
+
+# Android local config & signing secrets (nunca commitar chaves!)
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# Android local config & signing secrets (nunca commitar chaves!)
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab

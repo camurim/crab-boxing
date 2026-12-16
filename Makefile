@@ -1,4 +1,4 @@
-.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows run preview install-linux uninstall-linux clean
+.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean clean
 
 install:
 	npm install
@@ -40,6 +40,33 @@ uninstall-linux:
 
 preview:
 	npm run preview
+
+android-sync:
+	npm run android:sync
+
+android-apk-debug: android-sync
+	cd android && ./gradlew assembleDebug
+	@echo "[android-apk-debug] APK gerado em: android/app/build/outputs/apk/debug/app-debug.apk"
+
+android-apk-release: android-sync
+	cd android && ./gradlew assembleRelease
+	@echo "[android-apk-release] APK assinado gerado em: android/app/build/outputs/apk/release/app-release.apk"
+
+android-apk: android-sync
+	cd android && ./gradlew assembleDebug assembleRelease
+	@echo "[android-apk] APKs gerados em android/app/build/outputs/apk/{debug,release}/"
+
+android-install: android-apk-debug
+	adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+android-install-only:
+	adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+android-install-release: android-apk-release
+	adb install -r android/app/build/outputs/apk/release/app-release.apk
+
+android-clean:
+	cd android && ./gradlew clean
 
 clean:
 	rm -rf web/dist dist-release crab-boxing crab-boxing.exe crab-boxing-*

@@ -237,15 +237,20 @@ Pré-requisitos: **Java 17+ (JDK)** e **Android SDK / Android Studio**.
 
 ```bash
 # 1. Compila o front-end (web/dist/) e sincroniza o projeto Android
-npm run android:sync
+make android-sync             # ou: npm run android:sync
 
-# 2A. Gerar APK Debug direto pelo terminal (Gradle)
-cd android && ./gradlew assembleDebug
-# Saída: android/app/build/outputs/apk/debug/app-debug.apk
+# 2A. Gerar APK Debug (pronto para instalar)
+make android-apk-debug        # saída: android/app/build/outputs/apk/debug/app-debug.apk
 
-# 2B. Gerar APK Release (requer assinatura no Android Studio ou keystore)
-cd android && ./gradlew assembleRelease
+# 2B. Gerar APK Release
+make android-apk-release      # saída: android/app/build/outputs/apk/release/app-release-unsigned.apk
 
-# 2C. Ou abrir diretamente no Android Studio
+# 2C. Gerar ambos (Debug + Release)
+make android-apk
+
+# 3. Compilar e instalar direto no celular via USB (adb install -r)
+make android-install          # ou make android-install-only (sem recompilar)
+
+# 4. Abrir no Android Studio
 npm run android:open
 ```
