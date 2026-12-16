@@ -1407,6 +1407,53 @@ function drawSpecialAuraEffect(
       break;
     }
 
+    case 'drumstick_melody': {
+      // Denilson ("Soco das Baquetas"): aura azul-royal/dourada + ondas sonoras + brilho nas luvas
+      const auraGrad = ctx.createRadialGradient(
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS * 0.45,
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS + 28 + ext * 16
+      );
+      auraGrad.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
+      auraGrad.addColorStop(0.6, 'rgba(255, 215, 0, 0.22)');
+      auraGrad.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 28 + ext * 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ondas sonoras em leque à frente da luva atacante
+      for (let i = 0; i < 3; i++) {
+        const waveR = 16 + i * 16 + ext * 24;
+        ctx.strokeStyle = i % 2 === 0 ? '#38BDF8' : '#FFD700';
+        ctx.globalAlpha = 0.8 - i * 0.2;
+        ctx.lineWidth = 3.5 - i * 0.6;
+        ctx.beginPath();
+        ctx.arc(
+          glovePos.x,
+          glovePos.y,
+          waveR,
+          f > 0 ? -Math.PI * 0.36 : Math.PI * 0.64,
+          f > 0 ? Math.PI * 0.36 : Math.PI * 1.36
+        );
+        ctx.stroke();
+      }
+
+      // Brilho azul/dourado intenso na luva durante a virada de bateria
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(glovePos.x, glovePos.y, 13 + ext * 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      break;
+    }
+
     case 'coin_shower': {
       // Juju: aura real dourada e brilhante com cintilações de riqueza ao redor do lutador e da luva
       const auraGrad = ctx.createRadialGradient(
@@ -1882,6 +1929,48 @@ function drawEffects(ctx: CanvasRenderingContext2D, state: GameState): void {
           ctx.fillText('$', 0, 0.5);
         }
       }
+    } else if (p.shape === 'note') {
+      // Nota musical colorida (♪ ♫ ♩ ♬) do Soco das Baquetas do Denilson
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.sin(p.rotation) * 0.35);
+      const fontSize = Math.max(10, Math.round(p.size * 1.35 * scale));
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = '#090e14';
+      const glyph = p.glyph || '♪';
+      ctx.strokeText(glyph, 0, 0);
+      ctx.fillStyle = p.color;
+      ctx.fillText(glyph, 0, 0);
+    } else if (p.shape === 'drumstick') {
+      // Baqueta de bateria giratória (Denilson - Soco das Baquetas)
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      const len = Math.max(10, p.size * 2.4 * scale);
+      ctx.strokeStyle = '#090e14';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-len / 2, 0);
+      ctx.lineTo(len / 2, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-len / 2, 0);
+      ctx.lineTo(len / 2, 0);
+      ctx.stroke();
+
+      // Ponta arredondada clara da baqueta
+      ctx.fillStyle = '#fef3c7';
+      ctx.strokeStyle = '#090e14';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(len / 2 + 1.5, 0, 3.2 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     } else if (p.shape === 'dust') {
       // Nuvenzinha de poeira (fuga do Murim / fumaça do Momó)
       ctx.globalAlpha = alpha * 0.65;

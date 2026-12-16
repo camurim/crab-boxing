@@ -239,6 +239,41 @@
     }
   },
   {
+    "id": "denilson",
+    "name": "Denilson",
+    "tagline": "Peso Pesado / Baterista",
+    "secret": false,
+    "countryName": "Holly Land",
+    "mapCoords": { "x": 0.60, "y": 0.38 },
+    "headNormal": "heads/denilson_topdown.png",
+    "headHit": "heads/denilson_hit.png",
+    "headSelect": "heads/denilson_select.png",
+    "headHud": "heads/denilson_hud.png",
+    "headWin": "heads/denilson_win.png",
+    "headLose": "heads/denilson_lose.png",
+    "winQuotes": [
+      "No ritmo da batida, ninguém fica de pé!",
+      "Mão pesada de quem segura baqueta todo domingo!",
+      "Solo de bateria direto no seu nariz!"
+    ],
+    "visualStyle": {
+      "skinColor": "#e6ac86",
+      "hairColor": "#2d241e",
+      "headPlaceholder": "classic",
+      "armType": "muscular",
+      "armColor": "#e6ac86",
+      "gloveColor": "#2563EB",
+      "wristbandColor": "#1A1A1A",
+      "armScale": 1.22
+    },
+    "special": {
+      "name": "Soco das Baquetas",
+      "effectType": "drumstick_melody",
+      "color": "#38BDF8",
+      "damagePoints": 10
+    }
+  },
+  {
     "id": "sparring",
     "name": "Sparring",
     "tagline": "Genérico",

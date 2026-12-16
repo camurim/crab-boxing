@@ -434,6 +434,28 @@ export class ArcadeAudio {
         this.filteredNoise(ctx, now + 0.04, 0.22, 'highpass', 1100, 1.0, 0.16);
         break;
       }
+      case 'drumstick_melody': {
+        // Virada rápida de bateria (tum-tá-tum-tá-tssss!) + acorde musical ascendente
+        // Tum 1 (tom médio)
+        this.tone(ctx, now, 185, 92, 0.085, 'triangle', 0.22);
+        // Tá 1 (caixa)
+        this.filteredNoise(ctx, now + 0.075, 0.07, 'bandpass', 1650, 1.1, 0.22);
+        this.tone(ctx, now + 0.075, 240, 130, 0.055, 'triangle', 0.14);
+        // Tum 2 (tom grave)
+        this.tone(ctx, now + 0.15, 145, 68, 0.09, 'triangle', 0.24);
+        // Tá 2 (caixa forte)
+        this.filteredNoise(ctx, now + 0.225, 0.08, 'bandpass', 1900, 1.0, 0.25);
+        // Prato (crash "tssss!")
+        this.filteredNoise(ctx, now + 0.29, 0.32, 'highpass', 3400, 0.7, 0.18);
+        // Acorde musical ascendente acompanhando as notas (C5 -> E5 -> G5 -> C6)
+        const melody = [523.25, 659.25, 783.99, 1046.5];
+        for (let i = 0; i < melody.length; i++) {
+          const t = now + 0.3 + i * 0.055;
+          this.tone(ctx, t, melody[i], melody[i] * 1.01, 0.22, 'triangle', 0.12);
+          this.tone(ctx, t, melody[i] * 0.5, melody[i] * 0.5, 0.2, 'sine', 0.07);
+        }
+        break;
+      }
       case 'coin_shower': {
         // Cascata brilhante de moedas douradas ("bling-bling-bling!")
         const chimes = [987.77, 1318.51, 1567.98, 2093.0, 2637.02];

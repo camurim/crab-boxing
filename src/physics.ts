@@ -66,6 +66,7 @@ export type SpecialEffectType =
   | 'dash_retreat'
   | 'holy_beam'
   | 'coin_shower'
+  | 'drumstick_melody'
   | 'comeback_uppercut'
   | 'gavel_slam'
   | 'crimson_vortex'
@@ -384,6 +385,41 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     },
   },
   {
+    id: 'denilson',
+    name: 'Denilson',
+    tagline: 'Peso Pesado / Baterista',
+    secret: false,
+    countryName: 'Holly Land',
+    mapCoords: { x: 0.6, y: 0.38 },
+    headNormal: 'heads/denilson_topdown.png',
+    headHit: 'heads/denilson_hit.png',
+    headSelect: 'heads/denilson_select.png',
+    headHud: 'heads/denilson_hud.png',
+    headWin: 'heads/denilson_win.png',
+    headLose: 'heads/denilson_lose.png',
+    winQuotes: [
+      'No ritmo da batida, ninguém fica de pé!',
+      'Mão pesada de quem segura baqueta todo domingo!',
+      'Solo de bateria direto no seu nariz!',
+    ],
+    visualStyle: {
+      skinColor: '#e6ac86',
+      hairColor: '#2d241e',
+      headPlaceholder: 'classic',
+      armType: 'muscular',
+      armColor: '#e6ac86',
+      gloveColor: '#2563EB',
+      wristbandColor: '#1A1A1A',
+      armScale: 1.22,
+    },
+    special: {
+      name: 'Soco das Baquetas',
+      effectType: 'drumstick_melody',
+      color: '#38BDF8',
+      damagePoints: 10,
+    },
+  },
+  {
     id: 'sparring',
     name: 'Sparring',
     tagline: 'Genérico',
@@ -648,7 +684,8 @@ export interface ImpactParticle {
   spin: number;
   size: number;
   color: string;
-  shape: 'star' | 'dot' | 'bill' | 'dust' | 'coin';
+  shape: 'star' | 'dot' | 'bill' | 'dust' | 'coin' | 'note' | 'drumstick';
+  glyph?: string;
   elapsed: number;
   duration: number;
   /** Quando definido, vincula a partícula/trilha ao golpe especial de um lutador para limpeza imediata ao cancelar/stun. */
@@ -1079,6 +1116,33 @@ function spawnSpecialParticles(
   effectType: SpecialEffectType,
   color: string
 ): void {
+  if (effectType === 'drumstick_melody') {
+    // Rajada em leque de notas musicais coloridas (♪ ♫ ♩ ♬) e baquetas giratórias (Denilson - Soco das Baquetas)
+    const glyphs = ['♪', '♫', '♩', '♬'];
+    const noteColors = ['#38BDF8', '#FFD700', '#F472B6', '#4ADE80', '#A78BFA'];
+    for (let i = 0; i < 18; i++) {
+      const spread = ((i / 17) - 0.5) * Math.PI * 1.15;
+      const angle = (dirX > 0 ? 0 : Math.PI) + spread;
+      const speed = 135 + Math.random() * 195;
+      const isDrumstick = i % 3 === 0;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 12,
+        y: y + (Math.random() - 0.5) * 16,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (isDrumstick ? 14 : 6),
+        size: isDrumstick ? 10 : 12 + Math.random() * 4,
+        color: isDrumstick ? '#eab308' : noteColors[i % noteColors.length],
+        shape: isDrumstick ? 'drumstick' : 'note',
+        glyph: isDrumstick ? undefined : glyphs[i % glyphs.length],
+        elapsed: 0,
+        duration: 0.55 + Math.random() * 0.28,
+      });
+    }
+    return;
+  }
+
   if (effectType === 'coin_shower') {
     // Chuva generosa de moedas douradas saltando ao redor do golpe (Juju - Soco da Riqueza)
     for (let i = 0; i < 20; i++) {
@@ -1348,8 +1412,16 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
   const gloveRadius = FIGHTER_CONSTANTS.gloveRadius * (isSpecial ? 1.45 : 1);
   const noseRadius = FIGHTER_CONSTANTS.noseHitboxRadius * (isSpecial ? 1.4 : 1);
 
-  // 1. Verifica se a luva do atacante acertou a hitbox do NARIZ do oponente
-  const hitsNose = circlesOverlap(atkGlove, gloveRadius, defGeom.nose, noseRadius);
+  // 1. Verifica se a luva do atacante (ou rajada de notas/baquetas do Denilson) acertou a hitbox do NARIZ do oponente
+  const isDrumstickSpecial =
+    isSpecial && attacker.profile.special?.effectType === 'drumstick_melody';
+  const noteBurstCenter: Vec2 = {
+    x: atkGlove.x + attacker.facing * 34,
+    y: atkGlove.y,
+  };
+  const hitsNose =
+    circlesOverlap(atkGlove, gloveRadius, defGeom.nose, noseRadius) ||
+    (isDrumstickSpecial && circlesOverlap(noteBurstCenter, gloveRadius * 1.35, defGeom.nose, noseRadius));
 
   // Golpe Especial tem prioridade de hitbox sobre socos normais / guarda
   const defGloves = [defGeom.topArm.glove, defGeom.bottomArm.glove];
@@ -1682,6 +1754,43 @@ function stepFighter(
       fighter.specialHitboxActive = isPunchActiveHitWindow(fighter.punch);
     }
 
+    // Denilson ("drumstick_melody"): sequência rápida de 2 golpes alternados (virada de bateria com 2 baquetas)
+    if (
+      fighter.specialActive &&
+      fighter.stunTimer <= 0 &&
+      !fighter.specialRetreatDone &&
+      fighter.profile.special?.effectType === 'drumstick_melody' &&
+      fighter.punch.elapsed >= fighter.punch.duration * 0.44
+    ) {
+      fighter.specialRetreatDone = true;
+      fighter.punch.arm = fighter.punch.arm === 'top' ? 'bottom' : 'top';
+      // Dispara rajada frontal em leque de notas musicais e baquetas
+      const geom = getFighterGeometry(fighter);
+      const g = fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
+      const glyphs = ['♪', '♫', '♩', '♬'];
+      const noteColors = ['#38BDF8', '#FFD700', '#F472B6', '#4ADE80'];
+      for (let i = 0; i < 8; i++) {
+        const fanAngle = (fighter.facing > 0 ? 0 : Math.PI) + ((i / 7) - 0.5) * 0.95;
+        const speed = 190 + Math.random() * 130;
+        const isStick = i % 3 === 0;
+        state.particles.push({
+          x: g.x,
+          y: g.y,
+          vx: Math.cos(fanAngle) * speed,
+          vy: Math.sin(fanAngle) * speed,
+          rotation: Math.random() * Math.PI * 2,
+          spin: (Math.random() < 0.5 ? -1 : 1) * (isStick ? 16 : 7),
+          size: isStick ? 10 : 13,
+          color: isStick ? '#f59e0b' : noteColors[i % noteColors.length],
+          shape: isStick ? 'drumstick' : 'note',
+          glyph: isStick ? undefined : glyphs[i % glyphs.length],
+          elapsed: 0,
+          duration: 0.52 + Math.random() * 0.2,
+          specialOwnerId: fighter.id,
+        });
+      }
+    }
+
     // Efeito característico do Murim ("dash_retreat"): mesmo errando, foge para trás após o golpe com poeira
     if (
       fighter.specialActive &&
@@ -1741,6 +1850,27 @@ function stepFighter(
           shape: Math.random() < 0.5 ? 'bill' : 'star',
           elapsed: 0,
           duration: 0.42,
+          specialOwnerId: fighter.id,
+        });
+      } else if (eff === 'drumstick_melody') {
+        const glyphs = ['♪', '♫', '♩', '♬'];
+        const noteColors = ['#38BDF8', '#FFD700', '#F472B6', '#4ADE80'];
+        const isStick = Math.random() < 0.35;
+        const angle = (fighter.facing > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.85;
+        const speed = 165 + Math.random() * 140;
+        state.particles.push({
+          x: g.x,
+          y: g.y + (Math.random() - 0.5) * 14,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          rotation: Math.random() * Math.PI * 2,
+          spin: (Math.random() < 0.5 ? -1 : 1) * (isStick ? 15 : 6),
+          size: isStick ? 9.5 : 12.5,
+          color: isStick ? '#f59e0b' : noteColors[Math.floor(Math.random() * noteColors.length)],
+          shape: isStick ? 'drumstick' : 'note',
+          glyph: isStick ? undefined : glyphs[Math.floor(Math.random() * glyphs.length)],
+          elapsed: 0,
+          duration: 0.48 + Math.random() * 0.2,
           specialOwnerId: fighter.id,
         });
       } else if (eff === 'coin_shower') {

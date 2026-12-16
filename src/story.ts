@@ -6,6 +6,9 @@ import {
 } from './ai';
 import type { FighterProfile, MapCoords } from './physics';
 
+/** Número fixo máximo de lutas regulares por campanha do Modo História. */
+export const MAX_REGULAR_STAGES = 6;
+
 /** Lutador que atua como Chefe Final ("Grand Master") por padrão no Modo História. */
 export const STORY_BOSS_ID = 'bigode';
 
@@ -349,7 +352,9 @@ export function createStoryState(
 
   const boss = pool.find((f) => f.id === STORY_BOSS_ID);
   const challengers = shuffleArray(pool.filter((f) => f.id !== STORY_BOSS_ID));
-  const ordered = boss ? [...challengers, boss] : challengers;
+  const ordered = boss
+    ? [...challengers.slice(0, Math.max(0, MAX_REGULAR_STAGES - 1)), boss]
+    : challengers.slice(0, MAX_REGULAR_STAGES);
 
   const opponents: StoryOpponentEntry[] = ordered.map((fighter, idx) => ({
     fighter,
