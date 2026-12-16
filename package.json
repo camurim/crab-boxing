@@ -8,10 +8,22 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview --outDir web/dist"
+    "preview": "vite preview --outDir web/dist",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:open": "npx cap open android"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@types/qrcode": "^1.5.6",
     "typescript": "^5.8.2",
     "vite": "^6.2.0"
+  },
+  "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "^9.0.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4"
   }
 }

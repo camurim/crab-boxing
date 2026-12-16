@@ -1,6 +1,7 @@
 import type { CpuDifficulty } from './ai';
 import type { AssetManager } from './assets';
 import type { ChangelogData } from './changelog';
+import { VIRTUAL_CONTROLS_LAYOUT, type VirtualControlsVisualState } from './input';
 import {
   FIGHTER_CONSTANTS,
   HUD_HEIGHT,
@@ -48,6 +49,8 @@ export interface RenderOptions {
   tournamentMatch?: boolean;
   isGrandFinal?: boolean;
   grandFinalBannerTimer?: number;
+  touchControls?: VirtualControlsVisualState;
+  touchControlFighterId?: 1 | 2;
 }
 
 export interface MainMenuState {
@@ -69,10 +72,18 @@ export interface LanLobbyState {
   phase: 'choose' | 'hosting' | 'connecting';
   selectedIndex: number;
   hostUrl: string;
+  qrCanvas: HTMLCanvasElement | null;
+  qrPayload: string | null;
   statusMessage: string | null;
   errorMessage: string | null;
   animTime: number;
 }
+
+export const LAN_LOBBY_CHOOSE_RECTS = [
+  { index: 0, x: 130, y: 112, w: 540, h: 72 },
+  { index: 1, x: 130, y: 196, w: 540, h: 72 },
+  { index: 2, x: 130, y: 280, w: 540, h: 72 },
+] as const;
 
 export interface SelectScreenState {
   mode: GameMode;
@@ -1905,6 +1916,155 @@ function drawEffects(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.restore();
 }
 
+export const PAUSE_MENU_BUTTONS = {
+  resume: { x: 204, y: 336, w: 122, h: 36 },
+  restart: { x: 339, y: 336, w: 122, h: 36 },
+  exit: { x: 474, y: 336, w: 122, h: 36 },
+} as const;
+
+function drawTouchControlsOverlay(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  touch: VirtualControlsVisualState,
+  fighterId: 1 | 2
+): void {
+  if (!touch.visible) return;
+  const fighter = fighterId === 2 ? state.fighters[1] : state.fighters[0];
+  const { joystick, punchBtn, specialBtn, pauseBtn } = VIRTUAL_CONTROLS_LAYOUT;
+  const now = performance.now();
+
+  ctx.save();
+
+  // 1. Analógico Virtual (Lado Esquerdo — 8 direções)
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(joystick.cx, joystick.cy, joystick.radius, 0, Math.PI * 2);
+  ctx.fillStyle = touch.joystickActive
+    ? 'rgba(15, 23, 42, 0.48)'
+    : 'rgba(15, 23, 42, 0.34)';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = touch.joystickActive
+    ? 'rgba(255, 209, 102, 0.72)'
+    : 'rgba(226, 232, 240, 0.32)';
+  ctx.stroke();
+
+  // Linhas direcionais sutis dentro da base
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(joystick.cx - joystick.radius + 14, joystick.cy);
+  ctx.lineTo(joystick.cx + joystick.radius - 14, joystick.cy);
+  ctx.moveTo(joystick.cx, joystick.cy - joystick.radius + 14);
+  ctx.lineTo(joystick.cx, joystick.cy + joystick.radius - 14);
+  ctx.stroke();
+
+  // Pino interno móvel
+  const knobX = joystick.cx + touch.knobDx * (joystick.radius - joystick.knobRadius * 0.45);
+  const knobY = joystick.cy + touch.knobDy * (joystick.radius - joystick.knobRadius * 0.45);
+  ctx.beginPath();
+  ctx.arc(knobX, knobY, joystick.knobRadius, 0, Math.PI * 2);
+  ctx.fillStyle = touch.joystickActive
+    ? 'rgba(255, 209, 102, 0.72)'
+    : 'rgba(248, 250, 252, 0.42)';
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = touch.joystickActive ? '#ffffff' : 'rgba(248, 250, 252, 0.55)';
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Botão Principal de Soco (SOCO — Lado Direito Inferior)
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(punchBtn.cx, punchBtn.cy, punchBtn.radius, 0, Math.PI * 2);
+  ctx.fillStyle = touch.punchPressed
+    ? 'rgba(239, 68, 68, 0.78)'
+    : 'rgba(220, 38, 38, 0.42)';
+  ctx.fill();
+  ctx.lineWidth = touch.punchPressed ? 3.5 : 2.5;
+  ctx.strokeStyle = touch.punchPressed ? '#fef08a' : 'rgba(252, 165, 165, 0.65)';
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = touch.punchPressed ? '#ffffff' : 'rgba(255, 255, 255, 0.88)';
+  ctx.fillText('SOCO', punchBtn.cx, punchBtn.cy);
+  ctx.restore();
+
+  // 3. Botão de Golpe Especial (ESPECIAL — Diagonal acima/esquerda do Soco)
+  const specialReady = fighter.isSpecialReady && state.activeSpecialPlayerId === 0;
+  const chargeRatio = Math.max(0, Math.min(1, fighter.specialMeter / 100));
+  const readyPulse = specialReady ? 0.55 + Math.sin(now * 0.012) * 0.25 : 0;
+
+  ctx.save();
+  if (specialReady) {
+    ctx.shadowColor = 'rgba(255, 209, 102, 0.85)';
+    ctx.shadowBlur = 14 + Math.sin(now * 0.012) * 5;
+  }
+  ctx.beginPath();
+  ctx.arc(specialBtn.cx, specialBtn.cy, specialBtn.radius, 0, Math.PI * 2);
+  ctx.fillStyle = specialReady
+    ? touch.specialPressed
+      ? 'rgba(250, 204, 21, 0.9)'
+      : `rgba(245, 158, 11, ${readyPulse})`
+    : 'rgba(30, 41, 59, 0.36)';
+  ctx.fill();
+  ctx.lineWidth = specialReady ? 3 : 2;
+  ctx.strokeStyle = specialReady ? '#fef08a' : 'rgba(148, 163, 184, 0.34)';
+  ctx.stroke();
+
+  // Arco de progresso de carga quando < 100%
+  if (!specialReady && chargeRatio > 0) {
+    ctx.beginPath();
+    ctx.arc(
+      specialBtn.cx,
+      specialBtn.cy,
+      specialBtn.radius - 2,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * chargeRatio
+    );
+    ctx.strokeStyle = fighter.profile.special?.color || '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = specialReady ? '#1e1b08' : 'rgba(203, 213, 225, 0.6)';
+  ctx.fillText('ESPECIAL', specialBtn.cx, specialBtn.cy - 4);
+  ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillText(
+    specialReady ? 'PRONTO!' : `${Math.floor(fighter.specialMeter)}%`,
+    specialBtn.cx,
+    specialBtn.cy + 9
+  );
+  ctx.restore();
+
+  // 4. Botão Discreto de Pausa (||) no topo central
+  ctx.save();
+  ctx.fillStyle = touch.pausePressed
+    ? 'rgba(255, 209, 102, 0.85)'
+    : 'rgba(15, 23, 42, 0.58)';
+  ctx.strokeStyle = touch.pausePressed ? '#ffffff' : 'rgba(148, 163, 184, 0.45)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(pauseBtn.x, pauseBtn.y, pauseBtn.w, pauseBtn.h, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = touch.pausePressed ? '#0f172a' : '#e2e8f0';
+  ctx.fillText('||', pauseBtn.x + pauseBtn.w / 2, pauseBtn.y + pauseBtn.h / 2 + 0.5);
+  ctx.restore();
+
+  ctx.restore();
+}
+
 function drawOverlay(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -1937,17 +2097,39 @@ function drawOverlay(
   if (state.status === 'paused') {
     ctx.font = '800 36px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText('PAUSADO', cx, cy - 34);
+    ctx.fillText('PAUSADO', cx, cy - 46);
 
-    ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#94a3b8';
     ctx.fillText(
       options.tournamentMatch
         ? 'P continuar · Esc voltar às chaves'
         : 'P continuar · R reiniciar · Esc selecionar lutadores',
       cx,
-      cy + 28
+      cy - 6
     );
+
+    // Botões clicáveis/tocáveis para controle total no mobile e desktop
+    const btns: Array<{ rect: { x: number; y: number; w: number; h: number }; label: string; primary?: boolean }> = [
+      { rect: PAUSE_MENU_BUTTONS.resume, label: '▶ CONTINUAR', primary: true },
+      { rect: PAUSE_MENU_BUTTONS.restart, label: '↻ REINICIAR' },
+      { rect: PAUSE_MENU_BUTTONS.exit, label: '✕ SAIR' },
+    ];
+    for (const b of btns) {
+      if (options.tournamentMatch && b.label.includes('REINICIAR')) continue;
+      ctx.fillStyle = b.primary ? '#4ade80' : '#1e293b';
+      ctx.strokeStyle = b.primary ? '#86efac' : '#475569';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(b.rect.x, b.rect.y, b.rect.w, b.rect.h, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '800 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = b.primary ? '#052e16' : '#e2e8f0';
+      ctx.fillText(b.label, b.rect.x + b.rect.w / 2, b.rect.y + b.rect.h / 2 + 0.5);
+    }
+
     ctx.restore();
     return;
   }
@@ -2182,6 +2364,16 @@ export function renderGame(
     ctx.fillStyle = '#7dd3fc';
     ctx.fillText(options.spectatorBanner, WORLD_WIDTH / 2, WORLD_HEIGHT - 18);
     ctx.restore();
+  }
+
+  // Controles virtuais (Mobile/Android ou modo Touch forçado) — apenas durante o combate ativo
+  if (options.touchControls?.visible && state.status === 'playing' && !options.spectatorBanner) {
+    drawTouchControlsOverlay(
+      ctx,
+      state,
+      options.touchControls,
+      options.touchControlFighterId ?? 1
+    );
   }
 
   drawOverlay(ctx, state, options);
@@ -2781,6 +2973,41 @@ const TOURNAMENT_SUBMODE_LABELS: Record<TournamentMode, string> = {
   lan_client: 'ENTRAR EM CAMPEONATO LAN',
 };
 
+export interface MainMenuButtonRect {
+  index: number;
+  id: MenuItemId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hasSubBar: boolean;
+  subBarY: number;
+}
+
+export function getMainMenuButtonRects(): MainMenuButtonRect[] {
+  const btnW = 376;
+  const btnX = (WORLD_WIDTH - btnW) / 2;
+  let currentY = 122;
+  const rects: MainMenuButtonRect[] = [];
+  for (let i = 0; i < MENU_OPTIONS.length; i++) {
+    const item = MENU_OPTIONS[i];
+    const hasSubBar = item.id === '1p_cpu' || item.id === 'tournament';
+    const btnH = hasSubBar ? 78 : 54;
+    rects.push({
+      index: i,
+      id: item.id,
+      x: btnX,
+      y: currentY,
+      w: btnW,
+      h: btnH,
+      hasSubBar,
+      subBarY: currentY + 48,
+    });
+    currentY += btnH + 8;
+  }
+  return rects;
+}
+
 export function renderMainMenu(
   ctx: CanvasRenderingContext2D,
   menuState: MainMenuState,
@@ -3103,47 +3330,50 @@ export function renderLanLobby(
     const items = [
       {
         title: 'Criar Sala LAN (Host)',
-        desc: 'Você hospeda a partida (P1) e compartilha o IP/porta na rede',
+        desc: 'Hospede a partida (P1) e exiba o IP + QR Code para o P2 entrar',
+        accent: '#ffd166',
       },
       {
-        title: 'Entrar na Sala LAN (Cliente)',
-        desc: 'Conecta como P2 na sala aberta neste endereço (ou pressione E para informar IP)',
+        title: 'Entrar na Sala LAN (Informar IP)',
+        desc: 'Conecte como P2 digitando o IP do Host (ou pressione E)',
+        accent: '#38bdf8',
+      },
+      {
+        title: '📷 ESCANEAR QR CODE',
+        desc: 'Aponte a câmera para o QR Code do Host e entre automaticamente',
+        accent: '#4ade80',
       },
     ];
 
-    const btnW = 540;
-    const btnH = 86;
-    const btnX = (WORLD_WIDTH - btnW) / 2;
-
     for (let i = 0; i < items.length; i++) {
-      const y = 148 + i * 106;
+      const rect = LAN_LOBBY_CHOOSE_RECTS[i];
       const selected = i === lobby.selectedIndex;
 
       ctx.save();
       ctx.fillStyle = selected ? '#1a293c' : '#111924';
-      ctx.strokeStyle = selected ? '#ffd166' : '#253345';
+      ctx.strokeStyle = selected ? items[i].accent : '#253345';
       ctx.lineWidth = selected ? 3 : 1.8;
       ctx.beginPath();
-      ctx.roundRect(btnX, y, btnW, btnH, 10);
+      ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 10);
       ctx.fill();
       ctx.stroke();
 
       if (selected) {
         const pulse = Math.sin(lobby.animTime * 8) * 3;
         ctx.textAlign = 'left';
-        ctx.font = '900 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-        ctx.fillStyle = '#ffd166';
-        ctx.fillText('▶', btnX + 18 + pulse, y + 32);
+        ctx.font = '900 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = items[i].accent;
+        ctx.fillText('▶', rect.x + 16 + pulse, rect.y + 27);
       }
 
       ctx.textAlign = 'center';
-      ctx.font = '800 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = selected ? '#ffffff' : '#d6e1ee';
-      ctx.fillText(items[i].title, WORLD_WIDTH / 2, y + 32);
+      ctx.fillText(items[i].title, WORLD_WIDTH / 2, rect.y + 27);
 
-      ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = '#8fa1b8';
-      ctx.fillText(items[i].desc, WORLD_WIDTH / 2, y + 60);
+      ctx.fillText(items[i].desc, WORLD_WIDTH / 2, rect.y + 52);
       ctx.restore();
     }
 
@@ -3151,22 +3381,22 @@ export function renderLanLobby(
     ctx.strokeStyle = '#243447';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(WORLD_WIDTH / 2 - 270, 382, 540, 56, 8);
+    ctx.roundRect(WORLD_WIDTH / 2 - 270, 372, 540, 56, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('ENDEREÇO LOCAL DESTE SERVIDOR:', WORLD_WIDTH / 2, 400);
+    ctx.fillText('ENDEREÇO LOCAL DESTE SERVIDOR:', WORLD_WIDTH / 2, 390);
 
     ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#38bdf8';
-    ctx.fillText(lobby.hostUrl, WORLD_WIDTH / 2, 422);
+    ctx.fillText(lobby.hostUrl, WORLD_WIDTH / 2, 412);
   } else if (lobby.phase === 'hosting') {
-    const boxW = 600;
-    const boxH = 264;
+    const boxW = 684;
+    const boxH = 304;
     const bx = (WORLD_WIDTH - boxW) / 2;
-    const by = 136;
+    const by = 114;
 
     ctx.fillStyle = '#121b27';
     ctx.strokeStyle = '#38bdf8';
@@ -3176,38 +3406,65 @@ export function renderLanLobby(
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillText('SALA LAN CRIADA · VOCÊ É O HOST (P1)', WORLD_WIDTH / 2, by + 36);
+    const leftCenterX = bx + 228;
 
-    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('SALA LAN CRIADA · VOCÊ É O HOST (P1)', leftCenterX, by + 38);
+
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillText(
-      'Peça ao 2º jogador para abrir este endereço no navegador (ou no executável):',
-      WORLD_WIDTH / 2,
-      by + 74
-    );
+    ctx.fillText('Escaneie o QR Code no celular ou abra no navegador:', leftCenterX, by + 74);
 
     ctx.fillStyle = '#0a1018';
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.roundRect(WORLD_WIDTH / 2 - 220, by + 100, 440, 56, 8);
+    ctx.roundRect(bx + 26, by + 100, 404, 54, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = '900 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(lobby.hostUrl, WORLD_WIDTH / 2, by + 128);
+    ctx.fillText(lobby.hostUrl, leftCenterX, by + 127);
 
     const dots = '.'.repeat((Math.floor(lobby.animTime * 3) % 3) + 1);
-    ctx.font = '700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#4ade80';
-    ctx.fillText(`Aguardando Player 2 conectar${dots}`, WORLD_WIDTH / 2, by + 196);
+    ctx.fillText(`Aguardando Player 2 conectar${dots}`, leftCenterX, by + 196);
 
-    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('Pressione Esc para fechar a sala e voltar', WORLD_WIDTH / 2, by + 234);
+    ctx.fillText('Funciona no app Android (câmera nativa ou in-app)', leftCenterX, by + 234);
+    ctx.fillText('Pressione Esc para fechar a sala e voltar', leftCenterX, by + 258);
+
+    // QR Code nítido com fundo branco à direita
+    const qrBoxSize = 204;
+    const qrX = bx + boxW - qrBoxSize - 28;
+    const qrY = by + 36;
+
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(qrX, qrY, qrBoxSize, qrBoxSize, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    if (lobby.qrCanvas) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(lobby.qrCanvas, qrX + 8, qrY + 8, qrBoxSize - 16, qrBoxSize - 16);
+    } else {
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText('Gerando QR...', qrX + qrBoxSize / 2, qrY + qrBoxSize / 2);
+    }
+    ctx.restore();
+
+    ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('📷 ESCANEIE PARA ENTRAR', qrX + qrBoxSize / 2, qrY + qrBoxSize + 20);
   } else {
     const dots = '.'.repeat((Math.floor(lobby.animTime * 3) % 3) + 1);
     ctx.font = '800 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';

@@ -18,6 +18,8 @@ export const DEFAULT_CHANGELOG: ChangelogData = {
       date: '2026-12',
       title: 'Counter Hit, Tela Pós-Luta SF2 & Modo História',
       highlights: [
+        'QR Code & Deep Link (crabboxing://join) no Multiplayer LAN: gere o QR na sala Host e escaneie pelo app Android ou câmera nativa para entrar sem digitar IP!',
+        'Suporte Mobile/Android & APK nativo (Capacitor): modo paisagem (sensorLandscape) em tela cheia, controles virtuais multi-touch e conexão LAN Wi-Fi!',
         'Counter Hit: interrompa o Golpe Especial do rival para aplicar stun estendido (1.2s), +1 pt bônus e +15% na barra!',
         'Tela Pós-Luta estilo Street Fighter II com retratos Vitória/Derrota, frases exclusivas e placar de golpes.',
         'Limpeza completa dos Especiais (cancelSpecial): zero vazamento visual após interrupção ou fim de round.',

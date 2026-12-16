@@ -8,6 +8,13 @@ import {
 import { AssetManager } from './assets';
 import { ArcadeAudio } from './audio';
 import { DEFAULT_CHANGELOG, loadChangelog, type ChangelogData } from './changelog';
+import { TouchController, type VirtualControlsFrameInput } from './input';
+import {
+  buildLanJoinDeepLink,
+  generateQrCanvas,
+  registerLanDeepLinkListener,
+  scanLanQrCode,
+} from './qr';
 import {
   LanSession,
   TournamentLanSession,
@@ -36,8 +43,11 @@ import {
 import {
   CHANGELOG_MODAL_CLOSE_BTN,
   CHANGELOG_MODAL_RECT,
+  LAN_LOBBY_CHOOSE_RECTS,
   MAIN_MENU_CHANGELOG_BTN,
+  PAUSE_MENU_BUTTONS,
   getDevWarpOverlayLayout,
+  getMainMenuButtonRects,
   getStoryWorldMapRect,
   renderDevWarpOverlay,
   renderGame,
@@ -374,7 +384,99 @@ function bootstrap(): void {
 
   const muteBtn = document.getElementById('mute-btn');
   const fullscreenBtn = document.getElementById('fullscreen-btn');
+  const touchToggleBtn = document.getElementById('touch-toggle-btn');
+  const portraitWarningEl = document.getElementById('portrait-warning');
   const gamepadStatusEl = document.getElementById('gamepad-status');
+
+  const touchController = new TouchController(canvas, () => audio.unlock());
+  let landscapeLockAttempted = false;
+  let wasPortraitBlocked = false;
+
+  const tryLockLandscapeOnMobile = (): void => {
+    if (!touchController.isNativeTouchDevice || landscapeLockAttempted) return;
+    landscapeLockAttempted = true;
+    try {
+      const rootEl = document.documentElement;
+      if (!document.fullscreenElement && typeof rootEl.requestFullscreen === 'function') {
+        void rootEl.requestFullscreen().catch(() => {});
+      }
+    } catch {
+      // Silencioso caso o navegador/WebView restrinja fullscreen automático
+    }
+    try {
+      const orient = window.screen.orientation as unknown as {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orient && typeof orient.lock === 'function') {
+        void orient.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Silencioso caso o navegador restrinja orientation.lock
+    }
+  };
+
+  const isPortraitBlocked = (): boolean =>
+    touchController.isNativeTouchDevice && window.innerHeight > window.innerWidth;
+
+  const syncPortraitOverlay = (): void => {
+    const blocked = isPortraitBlocked();
+    if (portraitWarningEl instanceof HTMLElement) {
+      portraitWarningEl.hidden = !blocked;
+    }
+    if (blocked) {
+      touchController.setCombatActive(false);
+    } else if (wasPortraitBlocked) {
+      // Retornou para Landscape: recalcula imediatamente a escala do Canvas
+      window.dispatchEvent(new Event('resize'));
+    }
+    wasPortraitBlocked = blocked;
+  };
+
+  if (touchController.isNativeTouchDevice) {
+    window.addEventListener('touchstart', tryLockLandscapeOnMobile, { once: true, passive: true });
+    window.addEventListener('pointerdown', tryLockLandscapeOnMobile, { once: true, passive: true });
+  }
+  window.addEventListener('resize', syncPortraitOverlay);
+  window.addEventListener('orientationchange', () => {
+    syncPortraitOverlay();
+    window.setTimeout(syncPortraitOverlay, 120);
+  });
+  syncPortraitOverlay();
+  let latestTouchInput: VirtualControlsFrameInput = {
+    moveX: 0,
+    moveY: 0,
+    punchPressed: false,
+    punchHeld: false,
+    specialPressed: false,
+    pausePressed: false,
+  };
+
+  const syncTouchToggleButton = (): void => {
+    if (touchToggleBtn instanceof HTMLButtonElement) {
+      const mode = touchController.overrideMode;
+      const label =
+        mode === 'on'
+          ? '📱 Touch: ON'
+          : mode === 'off'
+            ? '📱 Touch: OFF'
+            : touchController.isNativeTouchDevice
+              ? '📱 Touch: AUTO (ON)'
+              : '📱 Touch: AUTO';
+      touchToggleBtn.textContent = label;
+      touchToggleBtn.setAttribute('aria-pressed', String(touchController.isOverlayEnabled()));
+    }
+  };
+
+  if (touchToggleBtn instanceof HTMLButtonElement) {
+    touchToggleBtn.addEventListener('click', () => {
+      audio.unlock();
+      touchController.cycleOverrideMode();
+      audio.playUiMove();
+      syncTouchToggleButton();
+      touchToggleBtn.blur();
+    });
+    syncTouchToggleButton();
+  }
 
   const syncFullscreenButton = (): void => {
     if (fullscreenBtn instanceof HTMLButtonElement) {
@@ -463,9 +565,28 @@ function bootstrap(): void {
     phase: 'choose',
     selectedIndex: 0,
     hostUrl: window.location.origin,
+    qrCanvas: null,
+    qrPayload: null,
     statusMessage: null,
     errorMessage: null,
     animTime: 0,
+  };
+
+  const refreshHostQrCode = (hostUrl: string): void => {
+    const payload = buildLanJoinDeepLink(hostUrl);
+    if (lanLobbyState.qrPayload === payload && lanLobbyState.qrCanvas) {
+      return;
+    }
+    lanLobbyState.qrPayload = payload;
+    void generateQrCanvas(payload, 192)
+      .then((qrCanvas) => {
+        if (lanLobbyState.qrPayload === payload) {
+          lanLobbyState.qrCanvas = qrCanvas;
+        }
+      })
+      .catch(() => {
+        lanLobbyState.qrCanvas = null;
+      });
   };
 
   let tournamentState: TournamentState = createTournamentState(
@@ -1135,6 +1256,7 @@ function bootstrap(): void {
         lanLobbyState.hostUrl = msg.hostUrl || lanLobbyState.hostUrl;
         lanLobbyState.phase = 'hosting';
         lanLobbyState.errorMessage = null;
+        refreshHostQrCode(lanLobbyState.hostUrl);
         break;
 
       case 'peer_joined':
@@ -1235,6 +1357,9 @@ function bootstrap(): void {
     lanLobbyState.errorMessage = null;
     lanLobbyState.statusMessage = null;
     lanLobbyState.phase = role === 'host' ? 'hosting' : 'connecting';
+    if (role === 'host') {
+      refreshHostQrCode(lanLobbyState.hostUrl);
+    }
 
     lanSession.connect(
       role,
@@ -1292,6 +1417,13 @@ function bootstrap(): void {
       audio.playUiConfirm(true);
       openSelectScreen('1p_cpu');
     } else if (menuState.selectedIndex === 2) {
+      if (touchController.isNativeTouchDevice && gamepads.getConnectedPads().length === 0) {
+        audio.playUiDisabled();
+        menuState.noticeText =
+          '2P Local no celular requer controles USB/Bluetooth! Use 1P vs CPU ou LAN.';
+        menuState.noticeTimer = 4.5;
+        return;
+      }
       audio.playUiConfirm(true);
       openSelectScreen('2p_local');
     } else if (menuState.selectedIndex === 3) {
@@ -1303,14 +1435,46 @@ function bootstrap(): void {
     }
   };
 
+  const startQrScanToJoin = (): void => {
+    lanLobbyState.errorMessage = null;
+    lanLobbyState.statusMessage = 'Abrindo leitor de QR Code...';
+    void scanLanQrCode().then(({ address, error }) => {
+      if (address) {
+        audio.playUiConfirm(true);
+        lanLobbyState.statusMessage = `QR lido! Conectando a ${address}...`;
+        connectLan('client', address);
+      } else {
+        lanLobbyState.statusMessage = null;
+        if (error) {
+          lanLobbyState.errorMessage = error;
+        }
+      }
+    });
+  };
+
+  registerLanDeepLinkListener((address) => {
+    openLanLobby(null);
+    lanLobbyState.statusMessage = `Abrindo sala LAN via Deep Link (${address})...`;
+    connectLan('client', address);
+  });
+
   const confirmLanLobbyItem = (): void => {
     if (lanLobbyState.phase !== 'choose') return;
     if (lanLobbyState.selectedIndex === 0) {
       audio.playUiConfirm(true);
       connectLan('host');
+    } else if (lanLobbyState.selectedIndex === 1) {
+      const entered = window.prompt(
+        'Endereço do Host LAN (ex: 192.168.1.15:8080):',
+        lanLobbyState.hostUrl
+      );
+      if (entered && entered.trim()) {
+        audio.playUiConfirm(true);
+        connectLan('client', entered.trim());
+      }
     } else {
       audio.playUiConfirm(true);
-      connectLan('client');
+      startQrScanToJoin();
     }
   };
 
@@ -1887,13 +2051,13 @@ function bootstrap(): void {
       }
 
       if (lanLobbyState.phase === 'choose') {
-        if (
-          event.code === 'ArrowUp' ||
-          event.code === 'KeyW' ||
-          event.code === 'ArrowDown' ||
-          event.code === 'KeyS'
-        ) {
-          lanLobbyState.selectedIndex = lanLobbyState.selectedIndex === 0 ? 1 : 0;
+        if (event.code === 'ArrowUp' || event.code === 'KeyW') {
+          lanLobbyState.selectedIndex = (lanLobbyState.selectedIndex + 2) % 3;
+          audio.playUiMove();
+          return;
+        }
+        if (event.code === 'ArrowDown' || event.code === 'KeyS') {
+          lanLobbyState.selectedIndex = (lanLobbyState.selectedIndex + 1) % 3;
           audio.playUiMove();
           return;
         }
@@ -2286,6 +2450,13 @@ function bootstrap(): void {
           audio.unlock();
           menuState.changelogOpen = false;
           audio.playUiConfirm(false);
+        } else if (changelogData.releases.length > 1 && wy >= m.y + m.h - 46) {
+          audio.unlock();
+          const delta = wx < WORLD_WIDTH / 2 ? -1 : 1;
+          menuState.changelogIndex =
+            (menuState.changelogIndex + delta + changelogData.releases.length) %
+            changelogData.releases.length;
+          audio.playUiMove();
         }
         return;
       }
@@ -2295,6 +2466,231 @@ function bootstrap(): void {
         menuState.changelogOpen = true;
         menuState.changelogIndex = 0;
         audio.playUiConfirm(true);
+        return;
+      }
+      // Toque / clique em qualquer item do Menu Principal (e setas de dificuldade/submodo)
+      const menuRects = getMainMenuButtonRects();
+      for (const r of menuRects) {
+        if (wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h) {
+          audio.unlock();
+          menuState.selectedIndex = r.index;
+          if (r.hasSubBar && wy >= r.subBarY) {
+            const delta = wx < WORLD_WIDTH / 2 ? -1 : 1;
+            if (r.id === '1p_cpu') {
+              menuState.difficulty = cycleDifficulty(menuState.difficulty, delta);
+            } else if (r.id === 'tournament') {
+              menuState.tournamentSubmode = cycleTournamentSubmode(
+                menuState.tournamentSubmode,
+                delta
+              );
+            }
+            audio.playUiMove();
+          } else {
+            confirmMenuItem();
+          }
+          return;
+        }
+      }
+      return;
+    }
+
+    // Toque / clique na Tela de Seleção de Personagens
+    if (screen === 'select') {
+      audio.unlock();
+      if (wy < 60 && wx < 220) {
+        openMenu();
+        return;
+      }
+      // Painel P1 (esquerda: x 40..380) e Painel P2 (direita: x 420..760)
+      const isLeftPanel = wx >= 40 && wx <= 380 && wy >= 66 && wy <= 420;
+      const isRightPanel = wx >= 420 && wx <= 760 && wy >= 66 && wy <= 420;
+      const isBottomStrip = wy > 420;
+
+      if (selectState.mode === 'lan_client') {
+        if (isRightPanel || isBottomStrip) {
+          if (wx < 520) lanSession.send({ type: 'client_select_action', action: 'prev' });
+          else if (wx > 660) lanSession.send({ type: 'client_select_action', action: 'next' });
+          else lanSession.send({ type: 'client_select_action', action: 'toggle_ready' });
+        }
+        return;
+      }
+
+      if (isLeftPanel) {
+        if (!selectState.p1Ready && wx < 130) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          audio.playUiMove();
+        } else if (!selectState.p1Ready && wx > 290) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          audio.playUiMove();
+        } else {
+          selectState.p1Ready = !selectState.p1Ready;
+          audio.playUiConfirm(selectState.p1Ready);
+          if (selectState.mode === 'story' && selectState.p1Ready) {
+            handleSelectConfirmStory();
+            return;
+          }
+        }
+        if (selectState.mode === 'lan_host') syncSelectToClient();
+        if (selectState.p1Ready && selectState.p2Ready) startMatch();
+        return;
+      }
+
+      if (isRightPanel && selectState.mode !== 'story' && selectState.mode !== 'lan_host') {
+        if (!selectState.p2Ready && wx < 510) {
+          selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+          audio.playUiMove();
+        } else if (!selectState.p2Ready && wx > 670) {
+          selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+          audio.playUiMove();
+        } else {
+          selectState.p2Ready = !selectState.p2Ready;
+          audio.playUiConfirm(selectState.p2Ready);
+        }
+        if (selectState.p1Ready && selectState.p2Ready) startMatch();
+        return;
+      }
+
+      if (isBottomStrip) {
+        if (!selectState.p1Ready) {
+          selectState.p1Ready = true;
+          audio.playUiConfirm(true);
+          if (selectState.mode === 'story') {
+            handleSelectConfirmStory();
+            return;
+          }
+          if (selectState.mode === 'lan_host') syncSelectToClient();
+          if (selectState.p1Ready && selectState.p2Ready) startMatch();
+        } else if (selectState.mode === '1p_cpu' && !selectState.p2Ready) {
+          selectState.p2Ready = true;
+          audio.playUiConfirm(true);
+          startMatch();
+        }
+      }
+      return;
+    }
+
+    // Toque / clique na Tela Pós-Luta (Street Fighter II)
+    if (screen === 'post_fight' && postFightState) {
+      audio.unlock();
+      if (
+        postFightState.mode === 'tournament_local' ||
+        postFightState.mode === 'tournament_lan_host'
+      ) {
+        confirmPostFightOption();
+        return;
+      }
+      if (postFightState.mode === 'local' || postFightState.mode === 'lan_host') {
+        const btnW = 226;
+        const btnH = 42;
+        const gap = 18;
+        const totalW = 3 * btnW + 2 * gap;
+        const startX = (WORLD_WIDTH - totalW) / 2;
+        const btnY = 464;
+        for (let i = 0; i < 3; i++) {
+          const bx = startX + i * (btnW + gap);
+          if (wx >= bx && wx <= bx + btnW && wy >= btnY && wy <= btnY + btnH) {
+            postFightState.selectedOption = i;
+            confirmPostFightOption();
+            return;
+          }
+        }
+      }
+      return;
+    }
+
+    // Toque / clique no Menu de Pausa durante a luta
+    if (screen === 'match' && state.status === 'paused') {
+      audio.unlock();
+      const hit = (r: { x: number; y: number; w: number; h: number }): boolean =>
+        wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h;
+      if (hit(PAUSE_MENU_BUTTONS.resume)) {
+        state.status = 'playing';
+        audio.playUiConfirm(true);
+      } else if (!activeTournamentMatchId && hit(PAUSE_MENU_BUTTONS.restart)) {
+        audio.playUiConfirm(true);
+        startMatch();
+      } else if (hit(PAUSE_MENU_BUTTONS.exit)) {
+        audio.playUiConfirm(false);
+        if (activeTournamentMatchId) {
+          activeTournamentMatchId = null;
+          screen = 'tournament_bracket';
+          broadcastTournamentSync();
+        } else if (selectState.mode === 'story') {
+          openMenu();
+        } else if (selectState.mode === 'lan_host') {
+          lanSession.send({ type: 'back_to_select' });
+          openSelectScreen('lan_host');
+        } else {
+          openSelectScreen(selectState.mode);
+        }
+      }
+      return;
+    }
+
+    // Toque / clique nas telas de Modo História (Continue / Finais)
+    if (screen === 'story_continue' && storyState && storyContinueState) {
+      audio.unlock();
+      if (storyContinueState.gameOver) {
+        openMenu();
+      } else if (wy > 450 && wx > WORLD_WIDTH * 0.65) {
+        audio.playUiConfirm(false);
+        openMenu();
+      } else {
+        recordStoryContinue(storyState);
+        audio.playUiConfirm(true);
+        startStoryStageMatch();
+      }
+      return;
+    }
+
+    if (screen === 'story_ending' || screen === 'story_real_ending') {
+      audio.unlock();
+      audio.playUiConfirm(true);
+      openMenu();
+      return;
+    }
+
+    // Toque / clique nas telas de Torneio (VS / Chaves / Pódio) e Lobby LAN
+    if (screen === 'tournament_vs' && tournamentState.mode !== 'lan_client') {
+      audio.unlock();
+      if (wy < 60 && wx < 180) {
+        screen = 'tournament_bracket';
+      } else {
+        launchTournamentFight();
+      }
+      return;
+    }
+
+    if (screen === 'tournament_bracket') {
+      audio.unlock();
+      if (wy < 60 && wx < 180) {
+        openMenu();
+      } else if (tournamentState.phase === 'champion') {
+        screen = 'tournament_podium';
+      } else if (tournamentState.mode !== 'lan_client') {
+        openTournamentVs();
+      }
+      return;
+    }
+
+    if (screen === 'tournament_podium') {
+      audio.unlock();
+      confirmPodiumAction();
+      return;
+    }
+
+    if (screen === 'lan_lobby' && lanLobbyState.phase === 'choose') {
+      audio.unlock();
+      if (wy < 92 && wx < 200) {
+        openMenu();
+        return;
+      }
+      for (const rect of LAN_LOBBY_CHOOSE_RECTS) {
+        if (wx >= rect.x && wx <= rect.x + rect.w && wy >= rect.y && wy <= rect.y + rect.h) {
+          lanLobbyState.selectedIndex = rect.index;
+          confirmLanLobbyItem();
+          return;
+        }
       }
       return;
     }
@@ -2302,15 +2698,25 @@ function bootstrap(): void {
     if (screen !== 'story_map') return;
     const isUnderworld = Boolean(storyMapState?.isUnderworld);
     const { drawX, drawY, drawW, drawH } = getStoryWorldMapRect(assets, isUnderworld);
-    if (wx < drawX || wx > drawX + drawW || wy < drawY || wy > drawY + drawH) {
-      return;
+    if (IS_DEV_DEBUG && wx >= drawX && wx <= drawX + drawW && wy >= drawY && wy <= drawY + drawH) {
+      const x = Number(((wx - drawX) / drawW).toFixed(2));
+      const y = Number(((wy - drawY) / drawH).toFixed(2));
+      const tag = isUnderworld
+        ? '[Crab Boxing Underworld Calibration]'
+        : '[Crab Boxing Map Calibration]';
+      console.log(tag, { x, y }, `mapCoords: ${JSON.stringify({ x, y })}`);
     }
-    const x = Number(((wx - drawX) / drawW).toFixed(2));
-    const y = Number(((wy - drawY) / drawH).toFixed(2));
-    const tag = isUnderworld
-      ? '[Crab Boxing Underworld Calibration]'
-      : '[Crab Boxing Map Calibration]';
-    console.log(tag, { x, y }, `mapCoords: ${JSON.stringify({ x, y })}`);
+    // Toque no Mapa-Múndi / Underworld avança para a luta (ou volta se tocar no canto superior esquerdo)
+    audio.unlock();
+    if (wy < 64 && wx < 140) {
+      audio.stopPlaneFlight();
+      audio.playUiConfirm(false);
+      openMenu();
+    } else if (!IS_DEV_DEBUG || wy > 460) {
+      audio.stopPlaneFlight();
+      audio.playUiConfirm(true);
+      startStoryStageMatch();
+    }
   });
 
   const pollGamepadNavigation = (pad0: GamepadSnapshot, pad1: GamepadSnapshot): void => {
@@ -2439,8 +2845,11 @@ function bootstrap(): void {
         return;
       }
       if (lanLobbyState.phase === 'choose') {
-        if (pad0.upEdge || pad0.downEdge) {
-          lanLobbyState.selectedIndex = lanLobbyState.selectedIndex === 0 ? 1 : 0;
+        if (pad0.upEdge) {
+          lanLobbyState.selectedIndex = (lanLobbyState.selectedIndex + 2) % 3;
+          audio.playUiMove();
+        } else if (pad0.downEdge) {
+          lanLobbyState.selectedIndex = (lanLobbyState.selectedIndex + 1) % 3;
           audio.playUiMove();
         } else if (pad0.confirmPressed || pad0.startPressed) {
           confirmLanLobbyItem();
@@ -2647,8 +3056,8 @@ function bootstrap(): void {
       (pressedKeys.has('ArrowDown') ? 1 : 0) - (pressedKeys.has('ArrowUp') ? 1 : 0);
 
     return {
-      x: Math.sign(p1KeyX + arrowX + pad0.moveX),
-      y: Math.sign(p1KeyY + arrowY + pad0.moveY),
+      x: Math.sign(p1KeyX + arrowX + pad0.moveX + latestTouchInput.moveX),
+      y: Math.sign(p1KeyY + arrowY + pad0.moveY + latestTouchInput.moveY),
     };
   };
 
@@ -2658,7 +3067,10 @@ function bootstrap(): void {
     dt: number
   ): void => {
     const p1PunchHeld =
-      pressedKeys.has('Space') || pressedKeys.has('KeyF') || pad0.confirmHeld;
+      pressedKeys.has('Space') ||
+      pressedKeys.has('KeyF') ||
+      pad0.confirmHeld ||
+      latestTouchInput.punchHeld;
     const p2PunchHeld =
       pressedKeys.has('Enter') ||
       pressedKeys.has('NumpadEnter') ||
@@ -2806,11 +3218,11 @@ function bootstrap(): void {
 
     const isSinglePlayerCpu = selectState.mode === '1p_cpu' || selectState.mode === 'story';
     const p1MoveX = isSinglePlayerCpu
-      ? Math.sign(p1KeyX + arrowX + pad0.moveX)
-      : Math.sign(p1KeyX + pad0.moveX);
+      ? Math.sign(p1KeyX + arrowX + pad0.moveX + latestTouchInput.moveX)
+      : Math.sign(p1KeyX + pad0.moveX + latestTouchInput.moveX);
     const p1MoveY = isSinglePlayerCpu
-      ? Math.sign(p1KeyY + arrowY + pad0.moveY)
-      : Math.sign(p1KeyY + pad0.moveY);
+      ? Math.sign(p1KeyY + arrowY + pad0.moveY + latestTouchInput.moveY)
+      : Math.sign(p1KeyY + pad0.moveY + latestTouchInput.moveY);
 
     const p1: FighterInput = {
       moveX: p1MoveX,
@@ -2841,6 +3253,16 @@ function bootstrap(): void {
   let lastTime = performance.now();
 
   const frame = (now: number): void => {
+    if (isPortraitBlocked()) {
+      syncPortraitOverlay();
+      lastTime = now;
+      requestAnimationFrame(frame);
+      return;
+    }
+    if (wasPortraitBlocked) {
+      syncPortraitOverlay();
+    }
+
     const frameDt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
     lastTime = now;
 
@@ -2850,6 +3272,36 @@ function bootstrap(): void {
       audio.unlock();
     }
     pollGamepadNavigation(pad0, pad1);
+
+    const isCombatTouchActive =
+      screen === 'match' &&
+      state.status === 'playing' &&
+      !(
+        Boolean(activeTournamentMatchId) &&
+        tournamentState.mode === 'lan_client' &&
+        (!tournamentState.myPeerId ||
+          (tournamentState.myPeerId !== tournamentP1PeerId &&
+            tournamentState.myPeerId !== tournamentP2PeerId))
+      );
+    touchController.setCombatActive(isCombatTouchActive);
+    latestTouchInput = touchController.consumeInputs();
+
+    if (isCombatTouchActive) {
+      if (latestTouchInput.pausePressed && selectState.mode !== 'lan_client') {
+        state.status = state.status === 'playing' ? 'paused' : 'playing';
+      }
+      const isClientRole =
+        selectState.mode === 'lan_client' ||
+        (Boolean(activeTournamentMatchId) && tournamentState.mode === 'lan_client');
+      if (latestTouchInput.punchPressed) {
+        if (isClientRole) p2PunchQueued = true;
+        else p1PunchQueued = true;
+      }
+      if (latestTouchInput.specialPressed) {
+        if (isClientRole) p2SpecialQueued = true;
+        else p1SpecialQueued = true;
+      }
+    }
 
     if (screen === 'menu') {
       menuState.animTime += frameDt;
@@ -3103,6 +3555,11 @@ function bootstrap(): void {
         isTournamentLanClient && !isTournamentClientFighter
           ? '👁 MODO ESPECTADOR — ASSISTINDO AO VIVO'
           : undefined;
+      const touchControlFighterId: 1 | 2 =
+        selectState.mode === 'lan_client' ||
+        (isTournamentLanClient && tournamentState.myPeerId === tournamentP2PeerId)
+          ? 2
+          : 1;
       renderGame(ctx, state, assets, {
         muted: audio.muted,
         p1Tag,
@@ -3111,6 +3568,8 @@ function bootstrap(): void {
         tournamentMatch: Boolean(activeTournamentMatchId),
         isGrandFinal: activeMatchIsGrandFinal,
         grandFinalBannerTimer,
+        touchControls: touchController.getVisualState(frameDt),
+        touchControlFighterId,
       });
     }
 

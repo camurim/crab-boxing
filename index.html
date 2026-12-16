@@ -2,12 +2,18 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#0f1318" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" type="image/png" sizes="512x512" href="./icon.png" />
     <link rel="icon" type="image/x-icon" href="./favicon.ico" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
-    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="manifest" href="./manifest.json" />
     <title>Crab Boxing — Arcade Top-Down</title>
     <style>
       :root {
@@ -32,6 +38,11 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        overscroll-behavior: none;
         background: radial-gradient(circle at top, #1b2430 0%, var(--bg) 65%);
         color: var(--text);
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
@@ -69,6 +80,10 @@
         display: block;
         width: 100%;
         height: 100%;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-tap-highlight-color: transparent;
       }
 
       .top-actions {
@@ -124,13 +139,98 @@
         flex-shrink: 0;
       }
 
-      @media (max-height: 600px) {
+      @media (max-height: 600px), (pointer: coarse) {
         .controls-bar {
           display: none;
         }
-        .canvas-frame {
-          --frame-w: min(calc(100vw - 16px), calc((100dvh - 16px) * 800 / 560));
+        .app {
+          padding:
+            env(safe-area-inset-top, 0px)
+            env(safe-area-inset-right, 0px)
+            env(safe-area-inset-bottom, 0px)
+            env(safe-area-inset-left, 0px);
+          gap: 0;
         }
+        .canvas-frame {
+          --safe-w: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+          --safe-h: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+          --frame-w: min(var(--safe-w), calc(var(--safe-h) * 800 / 560));
+          width: var(--frame-w);
+          max-height: var(--safe-h);
+          border-width: 1px;
+          border-radius: 4px;
+        }
+      }
+
+      /* Tela de aviso "Gire o Celular" quando em modo Portrait no mobile */
+      .portrait-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 24px;
+        padding:
+          max(24px, env(safe-area-inset-top, 24px))
+          max(24px, env(safe-area-inset-right, 24px))
+          max(24px, env(safe-area-inset-bottom, 24px))
+          max(24px, env(safe-area-inset-left, 24px));
+        background: radial-gradient(circle at center, #141e2e 0%, #070b12 75%);
+        color: #f8fafc;
+        text-align: center;
+      }
+
+      .portrait-overlay[hidden] {
+        display: none;
+      }
+
+      .portrait-phone-wrap {
+        width: 120px;
+        height: 120px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 24px;
+        background: rgba(255, 209, 102, 0.08);
+        border: 2px solid rgba(255, 209, 102, 0.35);
+        box-shadow: 0 0 32px rgba(255, 209, 102, 0.16);
+      }
+
+      .portrait-phone-icon {
+        width: 54px;
+        height: 82px;
+        animation: crab-rotate-landscape 2.1s ease-in-out infinite;
+        transform-origin: center center;
+      }
+
+      @keyframes crab-rotate-landscape {
+        0%, 15% {
+          transform: rotate(0deg);
+        }
+        45%, 75% {
+          transform: rotate(-90deg);
+        }
+        100% {
+          transform: rotate(0deg);
+        }
+      }
+
+      .portrait-title {
+        font-size: 18px;
+        font-weight: 900;
+        letter-spacing: 0.06em;
+        color: #ffd166;
+        max-width: 340px;
+        line-height: 1.45;
+      }
+
+      .portrait-sub {
+        font-size: 12px;
+        color: #94a3b8;
+        max-width: 300px;
+        line-height: 1.5;
       }
 
       .controls-bar strong {
@@ -162,6 +262,9 @@
       <div class="canvas-frame">
         <canvas id="game-canvas" width="800" height="560" aria-label="Ringue do Crab Boxing"></canvas>
         <div class="top-actions">
+          <button id="touch-toggle-btn" class="mute-btn" type="button" title="Alternar controles touch na tela (T)">
+            📱 Touch: AUTO
+          </button>
           <button id="fullscreen-btn" class="mute-btn" type="button" title="Alternar tela cheia">
             ⛶ Tela Cheia
           </button>
@@ -189,6 +292,18 @@
         </div>
       </section>
     </main>
+    <div id="portrait-warning" class="portrait-overlay" hidden role="alert" aria-live="assertive">
+      <div class="portrait-phone-wrap" aria-hidden="true">
+        <svg class="portrait-phone-icon" viewBox="0 0 64 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="6" y="4" width="52" height="88" rx="10" stroke="#ffd166" stroke-width="4" fill="#0f172a" />
+          <rect x="12" y="14" width="40" height="62" rx="3" fill="#1e293b" stroke="#38bdf8" stroke-width="2" />
+          <circle cx="32" cy="84" r="3.5" fill="#ffd166" />
+          <path d="M24 45 L32 37 L40 45 M32 37 L32 55" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div class="portrait-title">GIRE O APARELHO PARA O MODO PAISAGEM PARA JOGAR</div>
+      <div class="portrait-sub">Crab Boxing foi otimizado para tela horizontal (Landscape).</div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

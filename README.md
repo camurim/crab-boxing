@@ -228,3 +228,24 @@ Não requer `sudo` nem privilégios de Administrador:
 # Para desinstalar:
 .\scripts\uninstall-windows.ps1
 ```
+
+## Build Android (`.apk` com Capacitor)
+
+O projeto está configurado com **Ionic Capacitor** (`capacitor.config.ts` e pasta `android/`), travado em modo paisagem (`sensorLandscape`), tela cheia imersiva e com `usesCleartextTraffic="true"` + `androidScheme: "http"` para permitir partidas LAN (`ws://192.168.x.x:8080/ws`) no Wi-Fi local.
+
+Pré-requisitos: **Java 17+ (JDK)** e **Android SDK / Android Studio**.
+
+```bash
+# 1. Compila o front-end (web/dist/) e sincroniza o projeto Android
+npm run android:sync
+
+# 2A. Gerar APK Debug direto pelo terminal (Gradle)
+cd android && ./gradlew assembleDebug
+# Saída: android/app/build/outputs/apk/debug/app-debug.apk
+
+# 2B. Gerar APK Release (requer assinatura no Android Studio ou keystore)
+cd android && ./gradlew assembleRelease
+
+# 2C. Ou abrir diretamente no Android Studio
+npm run android:open
+```
