@@ -1,3 +1,5 @@
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import {
   CPU_DIFFICULTIES,
   computeCpuInput,
@@ -48,6 +50,8 @@ import {
   PAUSE_MENU_BUTTONS,
   getDevWarpOverlayLayout,
   getMainMenuButtonRects,
+  getPostFightButtonRects,
+  getSelectRosterRects,
   getStoryWorldMapRect,
   renderDevWarpOverlay,
   renderGame,
@@ -1458,6 +1462,96 @@ function bootstrap(): void {
     connectLan('client', address);
   });
 
+  // Botão físico/gesto Voltar do Android: pausa durante o combate e navega de volta nos menus
+  const handleAndroidBackButton = (): void => {
+    audio.unlock();
+    if (screen === 'match') {
+      if (selectState.mode !== 'lan_client' && state.status === 'playing') {
+        state.status = 'paused';
+        audio.playUiConfirm(false);
+      } else if (state.status === 'paused') {
+        state.status = 'playing';
+        audio.playUiConfirm(true);
+      } else if (selectState.mode === 'lan_client') {
+        openLanLobby(null);
+      }
+      return;
+    }
+
+    if (screen === 'menu') {
+      if (menuState.changelogOpen) {
+        menuState.changelogOpen = false;
+        audio.playUiConfirm(false);
+        return;
+      }
+      if (Capacitor.isNativePlatform()) {
+        void CapacitorApp.exitApp();
+      }
+      return;
+    }
+
+    if (screen === 'select') {
+      handleSelectBack();
+      return;
+    }
+
+    if (screen === 'post_fight' && postFightState) {
+      if (
+        postFightState.mode === 'tournament_local' ||
+        postFightState.mode === 'tournament_lan_host'
+      ) {
+        finalizeTournamentPostFight();
+      } else if (postFightState.mode === 'story') {
+        openMenu();
+      } else if (postFightState.mode === 'lan_host') {
+        lanSession.send({ type: 'back_to_select' });
+        openSelectScreen('lan_host');
+      } else if (postFightState.mode === 'lan_client') {
+        openLanLobby(null);
+      } else {
+        openSelectScreen(selectState.mode);
+      }
+      return;
+    }
+
+    if (screen === 'lan_lobby') {
+      if (lanLobbyState.phase !== 'choose') openLanLobby(null);
+      else openMenu();
+      return;
+    }
+
+    if (screen === 'story_map') {
+      audio.stopPlaneFlight();
+      audio.playUiConfirm(false);
+      openMenu();
+      return;
+    }
+
+    if (
+      screen === 'story_continue' ||
+      screen === 'story_ending' ||
+      screen === 'story_real_ending' ||
+      screen === 'tournament_setup' ||
+      screen === 'tournament_bracket' ||
+      screen === 'tournament_podium'
+    ) {
+      audio.playUiConfirm(false);
+      openMenu();
+      return;
+    }
+
+    if (screen === 'tournament_vs') {
+      if (tournamentState.mode === 'lan_client') openMenu();
+      else screen = 'tournament_bracket';
+    }
+  };
+
+  if (Capacitor.isNativePlatform()) {
+    void CapacitorApp.addListener('backButton', () => {
+      handleAndroidBackButton();
+    }).catch(() => {});
+  }
+
   const confirmLanLobbyItem = (): void => {
     if (lanLobbyState.phase !== 'choose') return;
     if (lanLobbyState.selectedIndex === 0) {
@@ -2498,16 +2592,73 @@ function bootstrap(): void {
     if (screen === 'select') {
       audio.unlock();
       if (wy < 60 && wx < 220) {
-        openMenu();
+        handleSelectBack();
         return;
       }
-      // Painel P1 (esquerda: x 40..380) e Painel P2 (direita: x 420..760)
-      const isLeftPanel = wx >= 40 && wx <= 380 && wy >= 66 && wy <= 420;
-      const isRightPanel = wx >= 420 && wx <= 760 && wy >= 66 && wy <= 420;
-      const isBottomStrip = wy > 420;
+
+      // 1. Hit-test preciso na faixa inferior do elenco (cada card de personagem)
+      const rosterRects = getSelectRosterRects(roster.length);
+      for (const card of rosterRects) {
+        if (
+          wx >= card.x - 3 &&
+          wx <= card.x + card.w + 3 &&
+          wy >= card.y - 4 &&
+          wy <= card.y + card.h + 6
+        ) {
+          if (selectState.mode === 'lan_client') {
+            if (card.index !== selectState.p2Index) {
+              const delta = card.index > selectState.p2Index ? 'next' : 'prev';
+              lanSession.send({ type: 'client_select_action', action: delta });
+            } else {
+              lanSession.send({ type: 'client_select_action', action: 'toggle_ready' });
+            }
+            return;
+          }
+
+          const pickingP2 =
+            selectState.mode !== 'story' &&
+            selectState.mode !== 'lan_host' &&
+            selectState.p1Ready &&
+            !selectState.p2Ready;
+
+          if (pickingP2) {
+            if (selectState.p2Index !== card.index) {
+              selectState.p2Index = card.index;
+              audio.playUiMove();
+            } else {
+              selectState.p2Ready = true;
+              audio.playUiConfirm(true);
+              startMatch();
+            }
+            return;
+          }
+
+          if (!selectState.p1Ready) {
+            if (selectState.p1Index !== card.index) {
+              selectState.p1Index = card.index;
+              audio.playUiMove();
+              if (selectState.mode === 'lan_host') syncSelectToClient();
+            } else {
+              selectState.p1Ready = true;
+              audio.playUiConfirm(true);
+              if (selectState.mode === 'story') {
+                handleSelectConfirmStory();
+                return;
+              }
+              if (selectState.mode === 'lan_host') syncSelectToClient();
+              if (selectState.p1Ready && selectState.p2Ready) startMatch();
+            }
+          }
+          return;
+        }
+      }
+
+      // 2. Painel P1 (esquerda: x 40..380) e Painel P2 (direita: x 420..760)
+      const isLeftPanel = wx >= 40 && wx <= 380 && wy >= 66 && wy <= 416;
+      const isRightPanel = wx >= 420 && wx <= 760 && wy >= 66 && wy <= 416;
 
       if (selectState.mode === 'lan_client') {
-        if (isRightPanel || isBottomStrip) {
+        if (isRightPanel) {
           if (wx < 520) lanSession.send({ type: 'client_select_action', action: 'prev' });
           else if (wx > 660) lanSession.send({ type: 'client_select_action', action: 'next' });
           else lanSession.send({ type: 'client_select_action', action: 'toggle_ready' });
@@ -2516,10 +2667,10 @@ function bootstrap(): void {
       }
 
       if (isLeftPanel) {
-        if (!selectState.p1Ready && wx < 130) {
+        if (!selectState.p1Ready && wx < 120) {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
           audio.playUiMove();
-        } else if (!selectState.p1Ready && wx > 290) {
+        } else if (!selectState.p1Ready && wx > 300) {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
           audio.playUiMove();
         } else {
@@ -2536,10 +2687,10 @@ function bootstrap(): void {
       }
 
       if (isRightPanel && selectState.mode !== 'story' && selectState.mode !== 'lan_host') {
-        if (!selectState.p2Ready && wx < 510) {
+        if (!selectState.p2Ready && wx < 500) {
           selectState.p2Index = cycleIndex(selectState.p2Index, -1);
           audio.playUiMove();
-        } else if (!selectState.p2Ready && wx > 670) {
+        } else if (!selectState.p2Ready && wx > 680) {
           selectState.p2Index = cycleIndex(selectState.p2Index, 1);
           audio.playUiMove();
         } else {
@@ -2547,29 +2698,11 @@ function bootstrap(): void {
           audio.playUiConfirm(selectState.p2Ready);
         }
         if (selectState.p1Ready && selectState.p2Ready) startMatch();
-        return;
-      }
-
-      if (isBottomStrip) {
-        if (!selectState.p1Ready) {
-          selectState.p1Ready = true;
-          audio.playUiConfirm(true);
-          if (selectState.mode === 'story') {
-            handleSelectConfirmStory();
-            return;
-          }
-          if (selectState.mode === 'lan_host') syncSelectToClient();
-          if (selectState.p1Ready && selectState.p2Ready) startMatch();
-        } else if (selectState.mode === '1p_cpu' && !selectState.p2Ready) {
-          selectState.p2Ready = true;
-          audio.playUiConfirm(true);
-          startMatch();
-        }
       }
       return;
     }
 
-    // Toque / clique na Tela Pós-Luta (Street Fighter II)
+    // Toque / clique na Tela Pós-Luta (Street Fighter II — suporta Local, História, LAN e Torneio)
     if (screen === 'post_fight' && postFightState) {
       audio.unlock();
       if (
@@ -2579,17 +2712,15 @@ function bootstrap(): void {
         confirmPostFightOption();
         return;
       }
-      if (postFightState.mode === 'local' || postFightState.mode === 'lan_host') {
-        const btnW = 226;
-        const btnH = 42;
-        const gap = 18;
-        const totalW = 3 * btnW + 2 * gap;
-        const startX = (WORLD_WIDTH - totalW) / 2;
-        const btnY = 464;
-        for (let i = 0; i < 3; i++) {
-          const bx = startX + i * (btnW + gap);
-          if (wx >= bx && wx <= bx + btnW && wy >= btnY && wy <= btnY + btnH) {
-            postFightState.selectedOption = i;
+      if (
+        postFightState.mode === 'local' ||
+        postFightState.mode === 'lan_host' ||
+        postFightState.mode === 'story'
+      ) {
+        const rects = getPostFightButtonRects(postFightState);
+        for (const r of rects) {
+          if (wx >= r.x - 8 && wx <= r.x + r.w + 8 && wy >= r.y - 8 && wy <= r.y + r.h + 8) {
+            postFightState.selectedOption = r.index;
             confirmPostFightOption();
             return;
           }

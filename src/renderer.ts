@@ -2741,6 +2741,66 @@ function drawStoryMysteryOpponentPanel(
   ctx.restore();
 }
 
+export interface SelectRosterCardRect {
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function getSelectRosterRects(count: number): SelectRosterCardRect[] {
+  if (count <= 0) return [];
+  const rosterY = 424;
+  const gap = 10;
+  const totalMargin = 80;
+  const cardW = Math.min(126, Math.floor((WORLD_WIDTH - totalMargin - gap * (count - 1)) / count));
+  const cardH = 112;
+  const totalWidth = cardW * count + gap * (count - 1);
+  const startX = (WORLD_WIDTH - totalWidth) / 2;
+  const rects: SelectRosterCardRect[] = [];
+  for (let i = 0; i < count; i++) {
+    rects.push({
+      index: i,
+      x: startX + i * (cardW + gap),
+      y: rosterY,
+      w: cardW,
+      h: cardH,
+    });
+  }
+  return rects;
+}
+
+export function getPostFightButtonRects(
+  postFight: PostFightState
+): Array<{ index: number; x: number; y: number; w: number; h: number }> {
+  const isTournament =
+    postFight.mode === 'tournament_local' ||
+    postFight.mode === 'tournament_lan_host' ||
+    postFight.mode === 'tournament_lan_client';
+  if (isTournament || postFight.mode === 'lan_client') {
+    return [{ index: 0, x: WORLD_WIDTH / 2 - 260, y: 468, w: 520, h: 42 }];
+  }
+  const btnCount = postFight.mode === 'story' ? 2 : 3;
+  const btnW = btnCount === 2 ? 290 : 226;
+  const btnH = 42;
+  const gap = 18;
+  const totalW = btnCount * btnW + (btnCount - 1) * gap;
+  const startX = (WORLD_WIDTH - totalW) / 2;
+  const btnY = 464;
+  const rects: Array<{ index: number; x: number; y: number; w: number; h: number }> = [];
+  for (let i = 0; i < btnCount; i++) {
+    rects.push({
+      index: i,
+      x: startX + i * (btnW + gap),
+      y: btnY,
+      w: btnW,
+      h: btnH,
+    });
+  }
+  return rects;
+}
+
 export function renderSelectScreen(
   ctx: CanvasRenderingContext2D,
   roster: readonly FighterProfile[],
