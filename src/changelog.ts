@@ -1,0 +1,75 @@
+export interface ChangelogRelease {
+  version: string;
+  date: string;
+  title: string;
+  highlights: string[];
+}
+
+export interface ChangelogData {
+  currentVersion: string;
+  releases: ChangelogRelease[];
+}
+
+export const DEFAULT_CHANGELOG: ChangelogData = {
+  currentVersion: 'v1.4',
+  releases: [
+    {
+      version: 'v1.4',
+      date: '2026-12',
+      title: 'Counter Hit, Tela Pós-Luta SF2 & Modo História',
+      highlights: [
+        'Counter Hit: interrompa o Golpe Especial do rival para aplicar stun estendido (1.2s), +1 pt bônus e +15% na barra!',
+        'Tela Pós-Luta estilo Street Fighter II com retratos Vitória/Derrota, frases exclusivas e placar de golpes.',
+        'Limpeza completa dos Especiais (cancelSpecial): zero vazamento visual após interrupção ou fim de round.',
+        'Modo História (World Warrior) e novos lutadores com golpes especiais únicos (como o Soco da Riqueza do Juju).',
+      ],
+    },
+    {
+      version: 'v1.3',
+      date: '2026-12',
+      title: 'Golpes Especiais & Modo Campeonato LAN',
+      highlights: [
+        'Barra de Especial (0–100%), hit-stop dramático com banner e animações exclusivas por lutador.',
+        'Modo Campeonato Local e LAN (4 a 8 participantes) com chaves automáticas, BYEs, espectadores e Pódio.',
+        'Interface responsiva com Tela Cheia, Gamepad API e releases empacotados para Linux e Windows.',
+      ],
+    },
+  ],
+};
+
+function isValidRelease(raw: unknown): raw is ChangelogRelease {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.version === 'string' &&
+    typeof obj.date === 'string' &&
+    typeof obj.title === 'string' &&
+    Array.isArray(obj.highlights) &&
+    obj.highlights.every((item) => typeof item === 'string')
+  );
+}
+
+export async function loadChangelog(): Promise<ChangelogData> {
+  try {
+    const res = await fetch('./assets/changelog.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data: unknown = await res.json();
+    if (data && typeof data === 'object') {
+      const obj = data as Record<string, unknown>;
+      if (
+        typeof obj.currentVersion === 'string' &&
+        Array.isArray(obj.releases) &&
+        obj.releases.length > 0 &&
+        obj.releases.every(isValidRelease)
+      ) {
+        return {
+          currentVersion: obj.currentVersion,
+          releases: obj.releases,
+        };
+      }
+    }
+  } catch {
+    // Fallback silencioso para o changelog embutido no bundle
+  }
+  return DEFAULT_CHANGELOG;
+}

@@ -1,5 +1,6 @@
 import type { CpuDifficulty } from './ai';
 import type { AssetManager } from './assets';
+import type { ChangelogData } from './changelog';
 import {
   FIGHTER_CONSTANTS,
   HUD_HEIGHT,
@@ -56,7 +57,13 @@ export interface MainMenuState {
   noticeText: string | null;
   noticeTimer: number;
   animTime: number;
+  changelogOpen: boolean;
+  changelogIndex: number;
 }
+
+export const MAIN_MENU_CHANGELOG_BTN = { x: 20, y: 18, w: 174, h: 28 } as const;
+export const CHANGELOG_MODAL_RECT = { x: 64, y: 62, w: 672, h: 436 } as const;
+export const CHANGELOG_MODAL_CLOSE_BTN = { x: 646, y: 76, w: 74, h: 26 } as const;
 
 export interface LanLobbyState {
   phase: 'choose' | 'hosting' | 'connecting';
@@ -2779,7 +2786,8 @@ export function renderMainMenu(
   menuState: MainMenuState,
   roster: readonly FighterProfile[],
   assets: AssetManager,
-  options: RenderOptions
+  options: RenderOptions,
+  changelog?: ChangelogData
 ): void {
   ctx.save();
   ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
@@ -2943,13 +2951,118 @@ export function renderMainMenu(
     ctx.restore();
   }
 
-  ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  // Botão discreto "Novidades (v1.4)" no canto superior esquerdo
+  if (changelog) {
+    const b = MAIN_MENU_CHANGELOG_BTN;
+    ctx.save();
+    ctx.fillStyle = menuState.changelogOpen ? '#1e293b' : 'rgba(15, 23, 42, 0.84)';
+    ctx.strokeStyle = menuState.changelogOpen ? '#ffd166' : 'rgba(148, 163, 184, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(`★ Novidades (${changelog.currentVersion})`, b.x + b.w / 2, b.y + b.h / 2 + 0.5);
+    ctx.restore();
+  }
+
+  ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.fillStyle = '#7e90a8';
   ctx.fillText(
-    `↑↓ / W S navegar  ·  ←→ / A D opção  ·  Espaço / Enter / Gamepad confirmar  ·  Som: ${options.muted ? 'OFF' : 'ON'} (M)`,
+    `↑↓ / W S navegar  ·  ←→ / A D opção  ·  Espaço / Enter confirmar  ·  N novidades  ·  Som: ${options.muted ? 'OFF' : 'ON'} (M)`,
     WORLD_WIDTH / 2,
     WORLD_HEIGHT - 18
   );
+
+  // Modal de Novidades (Changelog embutido)
+  if (menuState.changelogOpen && changelog && changelog.releases.length > 0) {
+    const m = CHANGELOG_MODAL_RECT;
+    const closeBtn = CHANGELOG_MODAL_CLOSE_BTN;
+    const idx = Math.max(0, Math.min(changelog.releases.length - 1, menuState.changelogIndex));
+    const release = changelog.releases[idx];
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 8, 15, 0.82)';
+    ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+    // Card principal
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(m.x, m.y, m.w, m.h, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cabeçalho do modal
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(`★ NOVIDADES — CRAB BOXING ${release.version}`, m.x + 22, m.y + 28);
+
+    // Botão Fechar
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(closeBtn.x, closeBtn.y, closeBtn.w, closeBtn.h, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText('✕ FECHAR', closeBtn.x + closeBtn.w / 2, closeBtn.y + closeBtn.h / 2 + 0.5);
+
+    // Subtítulo da versão
+    ctx.textAlign = 'left';
+    ctx.font = '800 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`${release.title}  (${release.date})`, m.x + 22, m.y + 58);
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(m.x + 20, m.y + 76);
+    ctx.lineTo(m.x + m.w - 20, m.y + 76);
+    ctx.stroke();
+
+    // Lista de destaques com quebra de linha automática
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    let itemY = m.y + 102;
+    const maxTextW = m.w - 64;
+    for (const hl of release.highlights) {
+      const lines = wrapCanvasText(ctx, hl, maxTextW, 3);
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText('▸', m.x + 24, itemY);
+      ctx.fillStyle = '#f1f5f9';
+      for (let li = 0; li < lines.length; li++) {
+        ctx.fillText(lines[li], m.x + 42, itemY + li * 19);
+      }
+      itemY += lines.length * 19 + 16;
+      if (itemY > m.y + m.h - 54) break;
+    }
+
+    // Rodapé do modal com navegação entre versões
+    ctx.textAlign = 'center';
+    ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    const versionHint =
+      changelog.releases.length > 1
+        ? `◀ ▶ / A D versão (${idx + 1}/${changelog.releases.length})  ·  `
+        : '';
+    ctx.fillText(
+      `${versionHint}Esc / N / Espaço ou clique fora para fechar`,
+      WORLD_WIDTH / 2,
+      m.y + m.h - 22
+    );
+    ctx.restore();
+  }
 
   ctx.restore();
 }

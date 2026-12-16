@@ -7,6 +7,7 @@ import {
 } from './ai';
 import { AssetManager } from './assets';
 import { ArcadeAudio } from './audio';
+import { DEFAULT_CHANGELOG, loadChangelog, type ChangelogData } from './changelog';
 import {
   LanSession,
   TournamentLanSession,
@@ -33,6 +34,9 @@ import {
   type PostFightState,
 } from './physics';
 import {
+  CHANGELOG_MODAL_CLOSE_BTN,
+  CHANGELOG_MODAL_RECT,
+  MAIN_MENU_CHANGELOG_BTN,
   getDevWarpOverlayLayout,
   getStoryWorldMapRect,
   renderDevWarpOverlay,
@@ -446,7 +450,14 @@ function bootstrap(): void {
     noticeText: null,
     noticeTimer: 0,
     animTime: 0,
+    changelogOpen: false,
+    changelogIndex: 0,
   };
+
+  let changelogData: ChangelogData = DEFAULT_CHANGELOG;
+  void loadChangelog().then((loaded) => {
+    changelogData = loaded;
+  });
 
   const lanLobbyState: LanLobbyState = {
     phase: 'choose',
@@ -1491,6 +1502,46 @@ function bootstrap(): void {
     }
 
     if (screen === 'menu') {
+      if (event.code === 'KeyN') {
+        menuState.changelogOpen = !menuState.changelogOpen;
+        if (menuState.changelogOpen) menuState.changelogIndex = 0;
+        audio.playUiConfirm(menuState.changelogOpen);
+        return;
+      }
+
+      if (menuState.changelogOpen) {
+        if (
+          event.code === 'Escape' ||
+          event.code === 'Space' ||
+          event.code === 'Enter' ||
+          event.code === 'NumpadEnter'
+        ) {
+          menuState.changelogOpen = false;
+          audio.playUiConfirm(false);
+          return;
+        }
+        if (
+          (event.code === 'ArrowLeft' || event.code === 'KeyA') &&
+          changelogData.releases.length > 1
+        ) {
+          menuState.changelogIndex =
+            (menuState.changelogIndex - 1 + changelogData.releases.length) %
+            changelogData.releases.length;
+          audio.playUiMove();
+          return;
+        }
+        if (
+          (event.code === 'ArrowRight' || event.code === 'KeyD') &&
+          changelogData.releases.length > 1
+        ) {
+          menuState.changelogIndex =
+            (menuState.changelogIndex + 1) % changelogData.releases.length;
+          audio.playUiMove();
+          return;
+        }
+        return;
+      }
+
       if (event.code === 'ArrowUp' || event.code === 'KeyW') {
         menuState.selectedIndex =
           (menuState.selectedIndex - 1 + MENU_ITEM_COUNT) % MENU_ITEM_COUNT;
@@ -2225,6 +2276,29 @@ function bootstrap(): void {
       }
     }
 
+    if (screen === 'menu') {
+      if (menuState.changelogOpen) {
+        const c = CHANGELOG_MODAL_CLOSE_BTN;
+        const m = CHANGELOG_MODAL_RECT;
+        const hitClose = wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h;
+        const hitOutside = wx < m.x || wx > m.x + m.w || wy < m.y || wy > m.y + m.h;
+        if (hitClose || hitOutside) {
+          audio.unlock();
+          menuState.changelogOpen = false;
+          audio.playUiConfirm(false);
+        }
+        return;
+      }
+      const b = MAIN_MENU_CHANGELOG_BTN;
+      if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
+        audio.unlock();
+        menuState.changelogOpen = true;
+        menuState.changelogIndex = 0;
+        audio.playUiConfirm(true);
+      }
+      return;
+    }
+
     if (screen !== 'story_map') return;
     const isUnderworld = Boolean(storyMapState?.isUnderworld);
     const { drawX, drawY, drawW, drawH } = getStoryWorldMapRect(assets, isUnderworld);
@@ -2278,6 +2352,20 @@ function bootstrap(): void {
     }
 
     if (screen === 'menu') {
+      if (menuState.changelogOpen) {
+        if (pad0.cancelPressed || pad0.confirmPressed || pad0.startPressed) {
+          menuState.changelogOpen = false;
+          audio.playUiConfirm(false);
+        } else if (changelogData.releases.length > 1 && (pad0.leftEdge || pad0.rightEdge)) {
+          const delta = pad0.leftEdge ? -1 : 1;
+          menuState.changelogIndex =
+            (menuState.changelogIndex + delta + changelogData.releases.length) %
+            changelogData.releases.length;
+          audio.playUiMove();
+        }
+        return;
+      }
+
       if (pad0.upEdge) {
         menuState.selectedIndex =
           (menuState.selectedIndex - 1 + MENU_ITEM_COUNT) % MENU_ITEM_COUNT;
@@ -2768,10 +2856,17 @@ function bootstrap(): void {
       if (menuState.noticeTimer > 0) {
         menuState.noticeTimer = Math.max(0, menuState.noticeTimer - frameDt);
       }
-      renderMainMenu(ctx, menuState, roster, assets, {
-        muted: audio.muted,
-        devMode: IS_DEV_DEBUG,
-      });
+      renderMainMenu(
+        ctx,
+        menuState,
+        roster,
+        assets,
+        {
+          muted: audio.muted,
+          devMode: IS_DEV_DEBUG,
+        },
+        changelogData
+      );
     } else if (screen === 'lan_lobby') {
       lanLobbyState.animTime += frameDt;
       renderLanLobby(ctx, lanLobbyState, { muted: audio.muted });
