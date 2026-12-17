@@ -93,6 +93,8 @@ export interface SelectScreenState {
   p1Ready: boolean;
   p2Ready: boolean;
   animTime: number;
+  crabUnlockBannerTimer?: number;
+  crabUnlockFlashTimer?: number;
 }
 
 const VISUAL_HEAD_RADIUS = FIGHTER_CONSTANTS.headRadius;
@@ -3013,9 +3015,17 @@ export function renderSelectScreen(
     const cx = startX + i * (cardW + gap);
     const isP1 = i === selectState.p1Index;
     const isP2 = selectState.mode !== 'story' && i === selectState.p2Index;
+    const isKonamiSecret = Boolean(profile.konamiUnlock);
 
     ctx.save();
-    ctx.fillStyle = isP1 || isP2 ? '#1b2838' : '#101722';
+    if (isKonamiSecret) {
+      const cardGrad = ctx.createLinearGradient(cx, rosterY, cx, rosterY + cardH);
+      cardGrad.addColorStop(0, '#0c3547');
+      cardGrad.addColorStop(1, '#101d2e');
+      ctx.fillStyle = cardGrad;
+    } else {
+      ctx.fillStyle = isP1 || isP2 ? '#1b2838' : '#101722';
+    }
     ctx.beginPath();
     ctx.roundRect(cx, rosterY, cardW, cardH, 8);
     ctx.fill();
@@ -3032,10 +3042,28 @@ export function renderSelectScreen(
       ctx.strokeStyle = '#ff6b4a';
       ctx.lineWidth = 2.5;
       ctx.stroke();
+    } else if (isKonamiSecret) {
+      const shimmer = 0.65 + Math.sin(selectState.animTime * 6) * 0.35;
+      ctx.strokeStyle = `rgba(0, 180, 216, ${shimmer})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
     } else {
       ctx.strokeStyle = '#253345';
       ctx.lineWidth = 1.5;
       ctx.stroke();
+    }
+
+    // Selo "SECRETO" brilhante no topo do cartão do Crab, o Guaiamu
+    if (isKonamiSecret) {
+      ctx.fillStyle = '#00B4D8';
+      ctx.beginPath();
+      ctx.roundRect(cx + cardW / 2 - 28, rosterY - 8, 56, 15, 5);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#04121c';
+      ctx.fillText('SECRETO', cx + cardW / 2, rosterY - 0.5);
     }
 
     // Ícone headHud com fallback inteligente (headHud -> headNormal -> vetorial)
@@ -3071,6 +3099,89 @@ export function renderSelectScreen(
         ctx.fillStyle = '#ff6b4a';
         ctx.fillText(p2Short, cx + cardW / 2, rosterY + 100);
       }
+    }
+
+    ctx.restore();
+  }
+
+  // Efeito dramático de desbloqueio do Crab, o Guaiamu (Konami Code!)
+  const unlockBanner = selectState.crabUnlockBannerTimer ?? 0;
+  const unlockFlash = selectState.crabUnlockFlashTimer ?? 0;
+  if (unlockBanner > 0 || unlockFlash > 0) {
+    ctx.save();
+
+    // Flash azul-água / dourado inicial
+    if (unlockFlash > 0) {
+      const fAlpha = Math.min(0.75, (unlockFlash / 0.7) * 0.75);
+      const flashGrad = ctx.createRadialGradient(
+        WORLD_WIDTH / 2,
+        WORLD_HEIGHT / 2,
+        20,
+        WORLD_WIDTH / 2,
+        WORLD_HEIGHT / 2,
+        WORLD_WIDTH * 0.65
+      );
+      flashGrad.addColorStop(0, `rgba(255, 215, 0, ${fAlpha})`);
+      flashGrad.addColorStop(0.55, `rgba(0, 180, 216, ${fAlpha * 0.85})`);
+      flashGrad.addColorStop(1, 'rgba(0, 180, 216, 0)');
+      ctx.fillStyle = flashGrad;
+      ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    }
+
+    if (unlockBanner > 0) {
+      const bAlpha = unlockBanner < 0.45 ? unlockBanner / 0.45 : 1;
+      const elapsed = 2.4 - unlockBanner;
+
+      // Partículas de bolhas / espuma do mar subindo
+      ctx.save();
+      ctx.globalAlpha = bAlpha * 0.85;
+      for (let i = 0; i < 24; i++) {
+        const bx = ((i * 73 + Math.sin(elapsed * 3 + i) * 24) % WORLD_WIDTH + WORLD_WIDTH) % WORLD_WIDTH;
+        const by = WORLD_HEIGHT - ((elapsed * (110 + (i % 5) * 32) + i * 41) % (WORLD_HEIGHT + 40));
+        const br = 4 + (i % 4) * 2.4;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 215, 0, 0.55)' : 'rgba(144, 224, 239, 0.6)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Banner central
+      ctx.globalAlpha = bAlpha;
+      const stripY = WORLD_HEIGHT / 2 - 48;
+      const stripH = 96;
+      const stripGrad = ctx.createLinearGradient(0, stripY, WORLD_WIDTH, stripY);
+      stripGrad.addColorStop(0, 'rgba(4, 24, 38, 0.94)');
+      stripGrad.addColorStop(0.5, 'rgba(7, 52, 74, 0.97)');
+      stripGrad.addColorStop(1, 'rgba(4, 24, 38, 0.94)');
+      ctx.fillStyle = stripGrad;
+      ctx.fillRect(0, stripY, WORLD_WIDTH, stripH);
+
+      ctx.fillStyle = '#00B4D8';
+      ctx.fillRect(0, stripY, WORLD_WIDTH, 4);
+      ctx.fillStyle = '#FFD700';
+      ctx.fillRect(0, stripY + stripH - 4, WORLD_WIDTH, 4);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#04121c';
+      const msg = '★ CHALLENGER DESBLOQUEADO: CRAB, O GUAIAMU! ★';
+      ctx.strokeText(msg, WORLD_WIDTH / 2, stripY + 38);
+      ctx.fillStyle = '#FFD700';
+      ctx.fillText(msg, WORLD_WIDTH / 2, stripY + 38);
+
+      ctx.font = '800 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#90E0EF';
+      ctx.fillText(
+        'COSTA DA CAUCAIA  ·  GUAIAMU MARINHO ADICIONADO AO ELENCO SECRETO!',
+        WORLD_WIDTH / 2,
+        stripY + 68
+      );
     }
 
     ctx.restore();

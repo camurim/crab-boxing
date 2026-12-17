@@ -353,6 +353,34 @@ export class ArcadeAudio {
     this.tone(ctx, now + 0.78, 783.99, 783.99, 0.52, 'triangle', 0.07);
   }
 
+  /** Jingle retro 8-bit triunfante + bolhas ao desbloquear personagem secreto via Konami Code. */
+  public playSecretUnlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const arpeggio: Array<{ freq: number; offset: number; dur: number; vol: number }> = [
+      { freq: 523.25, offset: 0.0, dur: 0.09, vol: 0.14 },  // C5
+      { freq: 659.25, offset: 0.08, dur: 0.09, vol: 0.14 }, // E5
+      { freq: 783.99, offset: 0.16, dur: 0.09, vol: 0.15 }, // G5
+      { freq: 987.77, offset: 0.24, dur: 0.09, vol: 0.15 }, // B5
+      { freq: 1046.5, offset: 0.32, dur: 0.16, vol: 0.17 }, // C6
+      { freq: 783.99, offset: 0.48, dur: 0.1, vol: 0.14 },  // G5
+      { freq: 1046.5, offset: 0.58, dur: 0.48, vol: 0.19 }, // C6 sustentado
+    ];
+
+    for (const n of arpeggio) {
+      this.tone(ctx, now + n.offset, n.freq, n.freq, n.dur, 'square', n.vol * 0.6);
+      this.tone(ctx, now + n.offset, n.freq * 0.5, n.freq * 0.5, n.dur, 'triangle', n.vol * 0.45);
+    }
+
+    // Efeito sutil de bolhas marítimas ascendentes
+    for (let i = 0; i < 5; i++) {
+      const t = now + 0.12 + i * 0.1;
+      this.tone(ctx, t, 360 + i * 110, 780 + i * 140, 0.075, 'sine', 0.08);
+    }
+  }
+
   public playEvents(events: CombatEvent[]): void {
     if (this.muted || events.length === 0) return;
     const ctx = this.ensureContext();

@@ -10,7 +10,11 @@ import {
 import { AssetManager } from './assets';
 import { ArcadeAudio } from './audio';
 import { DEFAULT_CHANGELOG, loadChangelog, type ChangelogData } from './changelog';
-import { TouchController, type VirtualControlsFrameInput } from './input';
+import {
+  KonamiCodeDetector,
+  TouchController,
+  type VirtualControlsFrameInput,
+} from './input';
 import {
   buildLanJoinDeepLink,
   generateQrCanvas,
@@ -264,6 +268,8 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     typeof obj.name === 'string' &&
     isOptionalString(obj.tagline) &&
     isOptionalBoolean(obj.secret) &&
+    isOptionalBoolean(obj.konamiUnlock) &&
+    isOptionalBoolean(obj.unlockable) &&
     isOptionalString(obj.countryName) &&
     isOptionalMapCoords(obj.mapCoords) &&
     isOptionalString(obj.headNormal) &&
@@ -541,8 +547,17 @@ function bootstrap(): void {
   syncMuteButton();
   syncGamepadBadge();
 
+  const CRAB_UNLOCK_STORAGE_KEY = 'crab_unlocked';
+  let isCrabUnlocked = false;
+  try {
+    isCrabUnlocked = window.localStorage.getItem(CRAB_UNLOCK_STORAGE_KEY) === 'true';
+  } catch {
+    isCrabUnlocked = false;
+  }
+
   let allFighters: FighterProfile[] = [...DEFAULT_FIGHTER_PROFILES];
-  let roster: FighterProfile[] = getPlayableFighters(allFighters);
+  let roster: FighterProfile[] = getPlayableFighters(allFighters, isCrabUnlocked);
+  const konamiDetector = new KonamiCodeDetector(3000);
   assets.preloadRoster(allFighters);
   assets.preloadWorldMap();
   assets.preloadUnderworldMap();
@@ -621,6 +636,37 @@ function bootstrap(): void {
     p1Ready: false,
     p2Ready: false,
     animTime: 0,
+    crabUnlockBannerTimer: 0,
+    crabUnlockFlashTimer: 0,
+  };
+
+  const triggerKonamiCrabUnlock = (): void => {
+    if (isCrabUnlocked) {
+      const idx = roster.findIndex((f) => f.id === 'crab');
+      if (idx >= 0 && !selectState.p1Ready) {
+        selectState.p1Index = idx;
+      }
+      selectState.crabUnlockBannerTimer = 2.2;
+      selectState.crabUnlockFlashTimer = 0.55;
+      audio.playSecretUnlock();
+      return;
+    }
+
+    isCrabUnlocked = true;
+    try {
+      window.localStorage.setItem(CRAB_UNLOCK_STORAGE_KEY, 'true');
+    } catch {
+      // Ignora caso localStorage esteja indisponível
+    }
+    roster = getPlayableFighters(allFighters, true);
+    const crabIdx = roster.findIndex((f) => f.id === 'crab');
+    if (crabIdx >= 0 && selectState.mode !== 'lan_client') {
+      selectState.p1Index = crabIdx;
+      selectState.p1Ready = false;
+    }
+    selectState.crabUnlockBannerTimer = 2.4;
+    selectState.crabUnlockFlashTimer = 0.7;
+    audio.playSecretUnlock();
   };
 
   let storyState: StoryState | null = null;
@@ -1381,7 +1427,7 @@ function bootstrap(): void {
 
   void loadFightersRoster().then((loaded) => {
     allFighters = loaded;
-    const playable = getPlayableFighters(loaded);
+    const playable = getPlayableFighters(loaded, isCrabUnlocked);
     if (playable.length >= 2) {
       roster = playable;
     }
@@ -2177,6 +2223,18 @@ function bootstrap(): void {
     // 3. SELEÇÃO DE LUTADORES
     // ------------------------------------------------------------------
     if (screen === 'select') {
+      const konamiToken = konamiDetector.mapKeyboardCode(event.code);
+      if (konamiToken) {
+        const res = konamiDetector.push(konamiToken);
+        if (res.completed) {
+          triggerKonamiCrabUnlock();
+          return;
+        }
+        if (res.consumed) {
+          return;
+        }
+      }
+
       if (event.code === 'Escape') {
         handleSelectBack();
         return;
@@ -2990,6 +3048,30 @@ function bootstrap(): void {
     }
 
     if (screen === 'select') {
+      const padToken = pad0.upEdge
+        ? 'up'
+        : pad0.downEdge
+          ? 'down'
+          : pad0.leftEdge
+            ? 'left'
+            : pad0.rightEdge
+              ? 'right'
+              : pad0.cancelPressed
+                ? 'b'
+                : pad0.confirmPressed
+                  ? 'a'
+                  : null;
+      if (padToken) {
+        const res = konamiDetector.push(padToken);
+        if (res.completed) {
+          triggerKonamiCrabUnlock();
+          return;
+        }
+        if (res.consumed) {
+          return;
+        }
+      }
+
       if (pad0.cancelPressed) {
         handleSelectBack();
         return;
@@ -3478,6 +3560,18 @@ function bootstrap(): void {
       renderTournamentPodium(ctx, tournamentState, roster, assets, { muted: audio.muted });
     } else if (screen === 'select') {
       selectState.animTime += frameDt;
+      if ((selectState.crabUnlockBannerTimer ?? 0) > 0) {
+        selectState.crabUnlockBannerTimer = Math.max(
+          0,
+          (selectState.crabUnlockBannerTimer ?? 0) - frameDt
+        );
+      }
+      if ((selectState.crabUnlockFlashTimer ?? 0) > 0) {
+        selectState.crabUnlockFlashTimer = Math.max(
+          0,
+          (selectState.crabUnlockFlashTimer ?? 0) - frameDt
+        );
+      }
       renderSelectScreen(ctx, roster, selectState, assets, { muted: audio.muted });
     } else if (screen === 'story_map' && storyState && storyMapState) {
       storyState.animTime += frameDt;

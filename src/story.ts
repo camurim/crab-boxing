@@ -346,7 +346,9 @@ export function createStoryState(
   roster: readonly FighterProfile[],
   allFighters?: readonly FighterProfile[]
 ): StoryState {
-  const others = roster.filter((f) => !f.secret && f.id !== playerFighter.id);
+  const others = roster.filter(
+    (f) => !f.secret && !f.konamiUnlock && f.id !== playerFighter.id
+  );
   const worldWarriors = others.filter((f) => Boolean(f.countryName && f.mapCoords));
   const pool = worldWarriors.length >= 2 ? worldWarriors : others;
 

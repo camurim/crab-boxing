@@ -234,7 +234,11 @@ def build_document() -> None:
     latest_release = releases[0] if releases else None
 
     regular_fighters = [
-        f for f in fighters if not f.get("secret", False) and f.get("id") != "sparring"
+        f
+        for f in fighters
+        if not f.get("secret", False)
+        and not f.get("konamiUnlock", False)
+        and f.get("id") != "sparring"
     ]
 
     banner_bytes, bw, bh = load_banner_bytes()

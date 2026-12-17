@@ -374,3 +374,95 @@ export class TouchController {
     this.handlePointerEnd(-1);
   };
 }
+
+export type KonamiToken = 'up' | 'down' | 'left' | 'right' | 'b' | 'a';
+
+const KONAMI_SEQUENCE: readonly KonamiToken[] = [
+  'up',
+  'up',
+  'down',
+  'down',
+  'left',
+  'right',
+  'left',
+  'right',
+  'b',
+  'a',
+];
+
+/**
+ * Detector do clássico Konami Code (↑ ↑ ↓ ↓ ← → ← → B A) com janela deslizante
+ * e timeout de 3 segundos entre entradas, suportando Teclado (Setas ou WASD + B/A) e Gamepad.
+ */
+export class KonamiCodeDetector {
+  private readonly timeoutMs: number;
+  private index = 0;
+  private lastInputTime = 0;
+
+  constructor(timeoutMs = 3000) {
+    this.timeoutMs = timeoutMs;
+  }
+
+  public reset(): void {
+    this.index = 0;
+    this.lastInputTime = 0;
+  }
+
+  public getProgress(): number {
+    return this.index;
+  }
+
+  /**
+   * Mapeia event.code do teclado para o token esperado (resolvendo KeyA como 'left'
+   * durante a parte direcional e como 'a' no passo final).
+   */
+  public mapKeyboardCode(code: string): KonamiToken | null {
+    const expected = KONAMI_SEQUENCE[this.index];
+    if (code === 'ArrowUp' || code === 'KeyW') return 'up';
+    if (code === 'ArrowDown' || code === 'KeyS') return 'down';
+    if (code === 'ArrowRight' || code === 'KeyD') return 'right';
+    if (code === 'KeyB') return 'b';
+    if (code === 'ArrowLeft') return 'left';
+    if (code === 'KeyA') {
+      return expected === 'a' ? 'a' : 'left';
+    }
+    return null;
+  }
+
+  /**
+   * Registra um token e retorna `{ completed, consumed }`:
+   * - `completed`: true quando a sequência completa de 10 entradas é concluída.
+   * - `consumed`: true quando o jogador já completou as 8 direções e pressionou B/A,
+   *   evitando que B/A dispare ações normais de menu durante o desbloqueio.
+   */
+  public push(token: KonamiToken, now = performance.now()): { completed: boolean; consumed: boolean } {
+    if (this.index > 0 && now - this.lastInputTime > this.timeoutMs) {
+      this.index = 0;
+    }
+
+    const expected = KONAMI_SEQUENCE[this.index];
+    if (token === expected) {
+      const wasFinalPhase = this.index >= 8;
+      this.index += 1;
+      this.lastInputTime = now;
+
+      if (this.index >= KONAMI_SEQUENCE.length) {
+        this.index = 0;
+        this.lastInputTime = 0;
+        return { completed: true, consumed: true };
+      }
+      return { completed: false, consumed: wasFinalPhase };
+    }
+
+    // Fallback inteligente de prefixo (ex.: 3x 'up' seguidos mantém o progresso em 2)
+    if (token === 'up') {
+      this.index = this.index >= 2 ? 2 : 1;
+      this.lastInputTime = now;
+    } else {
+      this.index = 0;
+      this.lastInputTime = 0;
+    }
+    return { completed: false, consumed: false };
+  }
+}
+

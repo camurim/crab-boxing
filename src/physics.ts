@@ -67,6 +67,8 @@ export type SpecialEffectType =
   | 'holy_beam'
   | 'coin_shower'
   | 'drumstick_melody'
+  | 'tidal_wave'
+  | 'crab_stealth'
   | 'comeback_uppercut'
   | 'gavel_slam'
   | 'crimson_vortex'
@@ -110,11 +112,19 @@ export interface MapCoords {
   y: number;
 }
 
+export interface FighterStats {
+  reachMultiplier?: number;
+  speedMultiplier?: number;
+  specialGainMultiplier?: number;
+}
+
 export interface FighterProfile {
   id: string;
   name: string;
   tagline?: string;
   secret?: boolean;
+  konamiUnlock?: boolean;
+  unlockable?: boolean;
   countryName?: string;
   mapCoords?: MapCoords;
   headNormal?: string;
@@ -126,7 +136,17 @@ export interface FighterProfile {
   armSprite?: string;
   winQuotes?: string[];
   visualStyle: VisualStyle;
+  stats?: FighterStats;
   special: SpecialConfig;
+  secondarySpecial?: SpecialConfig;
+}
+
+export function getFighterStats(profile: FighterProfile): Required<FighterStats> {
+  return {
+    reachMultiplier: profile.stats?.reachMultiplier ?? 1.0,
+    speedMultiplier: profile.stats?.speedMultiplier ?? 1.0,
+    specialGainMultiplier: profile.stats?.specialGainMultiplier ?? 1.0,
+  };
 }
 
 export function getFighterWinQuotes(profile: FighterProfile): readonly string[] {
@@ -136,8 +156,11 @@ export function getFighterWinQuotes(profile: FighterProfile): readonly string[] 
   return DEFAULT_WIN_QUOTES;
 }
 
-export function getPlayableFighters(profiles: readonly FighterProfile[]): FighterProfile[] {
-  return profiles.filter((f) => !f.secret);
+export function getPlayableFighters(
+  profiles: readonly FighterProfile[],
+  includeKonamiUnlocked = false
+): FighterProfile[] {
+  return profiles.filter((f) => !f.secret && (includeKonamiUnlocked || !f.konamiUnlock));
 }
 
 export function getSecretBosses(profiles: readonly FighterProfile[]): FighterProfile[] {
@@ -416,6 +439,54 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       name: 'Soco das Baquetas',
       effectType: 'drumstick_melody',
       color: '#38BDF8',
+      damagePoints: 10,
+    },
+  },
+  {
+    id: 'crab',
+    name: 'Crab, o Guaiamu',
+    tagline: 'SECRETO / Guaiamu Marinho',
+    secret: false,
+    konamiUnlock: true,
+    unlockable: true,
+    countryName: 'Costa da Caucaia',
+    mapCoords: { x: 0.61, y: 0.72 },
+    headNormal: 'heads/crab_topdown.png',
+    headHit: 'heads/crab_hit.png',
+    headSelect: 'heads/crab_select.png',
+    headHud: 'heads/crab_hud.png',
+    headWin: 'heads/crab_win.png',
+    headLose: 'heads/crab_lose.png',
+    winQuotes: [
+      'Aqui é mangue e maré cheia, parceiro!',
+      'Andando de lado eu chego antes do seu soco!',
+      'Bateu na casca do Guaiamu, quebrou a mão!',
+    ],
+    visualStyle: {
+      skinColor: '#E63946',
+      hairColor: '#1D3557',
+      headPlaceholder: 'classic',
+      armType: 'muscular',
+      armColor: '#E63946',
+      gloveColor: '#FF6B35',
+      wristbandColor: '#1D3557',
+      armScale: 1.2,
+    },
+    stats: {
+      reachMultiplier: 1.22,
+      speedMultiplier: 1.15,
+      specialGainMultiplier: 1.15,
+    },
+    special: {
+      name: 'Soco Chama Maré',
+      effectType: 'tidal_wave',
+      color: '#00B4D8',
+      damagePoints: 12,
+    },
+    secondarySpecial: {
+      name: 'Soco Andando de Lado',
+      effectType: 'crab_stealth',
+      color: '#2A9D8F',
       damagePoints: 10,
     },
   },
@@ -946,12 +1017,13 @@ export function getFighterGeometry(fighter: Fighter): FighterGeometry {
     const sideSign = side === 'top' ? -1 : 1;
     const isPunchingThisArm = fighter.punch.active && fighter.punch.arm === side;
     const ext = isPunchingThisArm ? getPunchExtension(fighter.punch) : 0;
+    const reachMult = fighter.profile.stats?.reachMultiplier ?? 1.0;
     const maxReach =
       fighter.punch.kind === 'special'
         ? FIGHTER_CONSTANTS.specialPunchReach
         : fighter.punch.kind === 'short'
-          ? FIGHTER_CONSTANTS.shortPunchReach
-          : FIGHTER_CONSTANTS.longPunchReach;
+          ? FIGHTER_CONSTANTS.shortPunchReach * reachMult
+          : FIGHTER_CONSTANTS.longPunchReach * reachMult;
 
     const shoulder: Vec2 = {
       x: fighter.x + f * (-4 + ext * 7),
@@ -1232,8 +1304,9 @@ function spawnSpecialParticles(
 
 function addSpecialMeter(fighter: Fighter, amount: number, state: GameState): void {
   if (fighter.specialActive || amount <= 0) return;
+  const gainMult = fighter.profile.stats?.specialGainMultiplier ?? 1.0;
   const wasReady = fighter.isSpecialReady;
-  fighter.specialMeter = Math.min(100, fighter.specialMeter + amount);
+  fighter.specialMeter = Math.min(100, fighter.specialMeter + amount * gainMult);
   fighter.isSpecialReady = fighter.specialMeter >= 100;
   if (!wasReady && fighter.isSpecialReady) {
     state.events.push({ type: 'special_ready', fighterId: fighter.id });
@@ -1917,9 +1990,10 @@ function stepFighter(
       my *= invSqrt2;
     }
 
+    const speedMult = fighter.profile.stats?.speedMultiplier ?? 1.0;
     const speedFactor = fighter.specialActive ? 0.35 : fighter.punch.active ? 0.68 : 1.0;
-    fighter.x += mx * FIGHTER_CONSTANTS.moveSpeed * speedFactor * dt;
-    fighter.y += my * FIGHTER_CONSTANTS.moveSpeed * speedFactor * dt;
+    fighter.x += mx * FIGHTER_CONSTANTS.moveSpeed * speedMult * speedFactor * dt;
+    fighter.y += my * FIGHTER_CONSTANTS.moveSpeed * speedMult * speedFactor * dt;
 
     // Prioridade para disparo do Golpe Especial (respeitando a trava global)
     if (
