@@ -23,7 +23,7 @@ Reimplementação moderna e leve do clássico **Boxing (Atari 2600, 1980)** com 
 - **Stun e Knockback**: golpes no nariz aplicam breve stun (`~0.25s`, ou `~0.42s` em especiais) com troca automática para o sprite `headHit` e recuo para trás; encurralar o adversário nas cordas impede o recuo.
 - **Condição de vitória**: o primeiro a atingir **100 pontos** vence imediatamente por **KO**, ou vence quem tiver mais pontos ao fim dos `2:00`.
 - **Áudio Sintetizado & Game Juice**: efeitos 100% gerados via **Web Audio API** (gongos metálicos, KO, impactos diferenciados, bloqueios, sons exclusivos de cada especial e fanfarra de campeão), além de *screen shake*, partículas e indicadores flutuantes (`+1`, `+2`, `+9!`).
-- **Interface Responsiva e Tela Cheia**: o Canvas escala automaticamente (`ResizeObserver`) mantendo a proporção ideal tanto em notebooks compactos quanto em monitores grandes/4K, com botão dedicado de **Tela Cheia**.
+- **Interface Responsiva, Carrossel Escalável e Tela Cheia**: o Canvas escala automaticamente (`ResizeObserver`) mantendo a proporção ideal tanto em celulares/notebooks quanto em monitores grandes/4K, com botão dedicado de **Tela Cheia**. A **Tela de Seleção de Personagens** (e o Lobby do Modo Campeonato) utiliza um **carrossel horizontal rolável** com clipping, lerp suave, indicadores de página/setas (`◀`/`▶`), atalhos `Q`/`E` e `L1`/`R1`, roda do mouse e arraste/swipe touch com inércia (suportando dezenas de lutadores).
 
 ## Modos de Jogo e Menu Inicial
 

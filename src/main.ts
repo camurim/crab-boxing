@@ -52,11 +52,16 @@ import {
   LAN_LOBBY_CHOOSE_RECTS,
   MAIN_MENU_CHANGELOG_BTN,
   PAUSE_MENU_BUTTONS,
+  SELECT_CAROUSEL_LAYOUT,
+  TOURNAMENT_CAROUSEL_LAYOUT,
+  computeCarouselTargetForIndex,
+  getCarouselMaxScroll,
   getDevWarpOverlayLayout,
   getMainMenuButtonRects,
   getPostFightButtonRects,
   getSelectRosterRects,
   getStoryWorldMapRect,
+  getTournamentRosterRects,
   renderDevWarpOverlay,
   renderGame,
   renderLanLobby,
@@ -115,6 +120,8 @@ interface GamepadSnapshot {
   downEdge: boolean;
   leftEdge: boolean;
   rightEdge: boolean;
+  shoulderLeftEdge: boolean;
+  shoulderRightEdge: boolean;
 }
 
 class GamepadPoller {
@@ -129,6 +136,8 @@ class GamepadPoller {
       special: boolean;
       cancel: boolean;
       start: boolean;
+      shoulderLeft: boolean;
+      shoulderRight: boolean;
     }
   >();
 
@@ -159,6 +168,8 @@ class GamepadPoller {
       downEdge: false,
       leftEdge: false,
       rightEdge: false,
+      shoulderLeftEdge: false,
+      shoulderRightEdge: false,
     };
 
     const activePads = this.getConnectedPads();
@@ -181,6 +192,8 @@ class GamepadPoller {
     const special = Boolean(pad.buttons[3]?.pressed || pad.buttons[5]?.pressed);
     const cancel = Boolean(pad.buttons[1]?.pressed);
     const start = Boolean(pad.buttons[9]?.pressed);
+    const shoulderLeft = Boolean(pad.buttons[4]?.pressed);
+    const shoulderRight = Boolean(pad.buttons[5]?.pressed);
 
     const prev = this.prevState.get(slotIndex) ?? {
       up: false,
@@ -191,9 +204,22 @@ class GamepadPoller {
       special: false,
       cancel: false,
       start: false,
+      shoulderLeft: false,
+      shoulderRight: false,
     };
 
-    this.prevState.set(slotIndex, { up, down, left, right, confirm, special, cancel, start });
+    this.prevState.set(slotIndex, {
+      up,
+      down,
+      left,
+      right,
+      confirm,
+      special,
+      cancel,
+      start,
+      shoulderLeft,
+      shoulderRight,
+    });
 
     return {
       moveX: (right ? 1 : 0) - (left ? 1 : 0),
@@ -207,6 +233,8 @@ class GamepadPoller {
       downEdge: down && !prev.down,
       leftEdge: left && !prev.left,
       rightEdge: right && !prev.right,
+      shoulderLeftEdge: shoulderLeft && !prev.shoulderLeft,
+      shoulderRightEdge: shoulderRight && !prev.shoulderRight,
     };
   }
 }
@@ -638,6 +666,28 @@ function bootstrap(): void {
     animTime: 0,
     crabUnlockBannerTimer: 0,
     crabUnlockFlashTimer: 0,
+    scrollOffset: 0,
+    targetScrollOffset: 0,
+    scrollVelocity: 0,
+    isDraggingCarousel: false,
+    lastMovedPlayer: 1,
+  };
+
+  const focusCarouselOnIndex = (index: number, player: 1 | 2): void => {
+    selectState.lastMovedPlayer = player;
+    selectState.scrollVelocity = 0;
+    selectState.targetScrollOffset = computeCarouselTargetForIndex(index, roster.length);
+  };
+
+  const scrollCarouselByPage = (dir: -1 | 1): void => {
+    const maxScroll = getCarouselMaxScroll(roster.length);
+    if (maxScroll <= 0) return;
+    selectState.scrollVelocity = 0;
+    const step = SELECT_CAROUSEL_LAYOUT.viewportW * 0.78;
+    selectState.targetScrollOffset = Math.max(
+      0,
+      Math.min(maxScroll, selectState.targetScrollOffset + dir * step)
+    );
   };
 
   const triggerKonamiCrabUnlock = (): void => {
@@ -645,6 +695,7 @@ function bootstrap(): void {
       const idx = roster.findIndex((f) => f.id === 'crab');
       if (idx >= 0 && !selectState.p1Ready) {
         selectState.p1Index = idx;
+        focusCarouselOnIndex(idx, 1);
       }
       selectState.crabUnlockBannerTimer = 2.2;
       selectState.crabUnlockFlashTimer = 0.55;
@@ -663,6 +714,9 @@ function bootstrap(): void {
     if (crabIdx >= 0 && selectState.mode !== 'lan_client') {
       selectState.p1Index = crabIdx;
       selectState.p1Ready = false;
+      focusCarouselOnIndex(crabIdx, 1);
+    } else if (crabIdx >= 0) {
+      focusCarouselOnIndex(crabIdx, 2);
     }
     selectState.crabUnlockBannerTimer = 2.4;
     selectState.crabUnlockFlashTimer = 0.7;
@@ -1041,6 +1095,13 @@ function bootstrap(): void {
     selectState.difficulty = menuState.difficulty;
     selectState.p1Ready = false;
     selectState.p2Ready = false;
+    selectState.scrollVelocity = 0;
+    selectState.isDraggingCarousel = false;
+    selectState.lastMovedPlayer = mode === 'lan_client' ? 2 : 1;
+    const focusIdx = mode === 'lan_client' ? selectState.p2Index : selectState.p1Index;
+    const initialScroll = computeCarouselTargetForIndex(focusIdx, roster.length);
+    selectState.scrollOffset = initialScroll;
+    selectState.targetScrollOffset = initialScroll;
     p1PunchQueued = false;
     p2PunchQueued = false;
     remoteClientPunchQueued = false;
@@ -1326,10 +1387,17 @@ function bootstrap(): void {
 
       case 'select_sync':
         if (role === 'client') {
+          const prevP1 = selectState.p1Index;
+          const prevP2 = selectState.p2Index;
           selectState.p1Index = msg.p1Index % roster.length;
           selectState.p2Index = msg.p2Index % roster.length;
           selectState.p1Ready = msg.p1Ready;
           selectState.p2Ready = msg.p2Ready;
+          if (selectState.p2Index !== prevP2) {
+            focusCarouselOnIndex(selectState.p2Index, 2);
+          } else if (selectState.p1Index !== prevP1) {
+            focusCarouselOnIndex(selectState.p1Index, 1);
+          }
         }
         break;
 
@@ -1337,9 +1405,11 @@ function bootstrap(): void {
         if (role === 'host' && screen === 'select') {
           if (msg.action === 'prev' && !selectState.p2Ready) {
             selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+            focusCarouselOnIndex(selectState.p2Index, 2);
             audio.playUiMove();
           } else if (msg.action === 'next' && !selectState.p2Ready) {
             selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+            focusCarouselOnIndex(selectState.p2Index, 2);
             audio.playUiMove();
           } else if (msg.action === 'toggle_ready') {
             selectState.p2Ready = !selectState.p2Ready;
@@ -2240,6 +2310,17 @@ function bootstrap(): void {
         return;
       }
 
+      if (event.code === 'KeyQ' || event.code === 'PageUp') {
+        scrollCarouselByPage(-1);
+        audio.playUiMove();
+        return;
+      }
+      if (event.code === 'KeyE' || event.code === 'PageDown') {
+        scrollCarouselByPage(1);
+        audio.playUiMove();
+        return;
+      }
+
       const moveLeft = event.code === 'KeyA' || event.code === 'ArrowLeft';
       const moveRight = event.code === 'KeyD' || event.code === 'ArrowRight';
       const anyConfirm = P1_PUNCH_CODES.has(event.code) || P2_PUNCH_CODES.has(event.code);
@@ -2248,12 +2329,14 @@ function bootstrap(): void {
         if (!selectState.p1Ready) {
           if (moveLeft) {
             selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
             syncSelectToClient();
             return;
           }
           if (moveRight) {
             selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
             syncSelectToClient();
             return;
@@ -2292,12 +2375,14 @@ function bootstrap(): void {
         if (moveLeft) {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
           selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
           return;
         }
         if (moveRight) {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
           selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
           return;
         }
@@ -2317,22 +2402,26 @@ function bootstrap(): void {
         if (!selectState.p1Ready) {
           if (moveLeft) {
             selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
             return;
           }
           if (moveRight) {
             selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
             return;
           }
         } else if (!selectState.p2Ready) {
           if (moveLeft) {
             selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+            focusCarouselOnIndex(selectState.p2Index, 2);
             audio.playUiMove();
             return;
           }
           if (moveRight) {
             selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+            focusCarouselOnIndex(selectState.p2Index, 2);
             audio.playUiMove();
             return;
           }
@@ -2355,11 +2444,13 @@ function bootstrap(): void {
       if (!selectState.p1Ready) {
         if (event.code === 'KeyA' || event.code === 'KeyW') {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
           return;
         }
         if (event.code === 'KeyD' || event.code === 'KeyS') {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
           return;
         }
@@ -2368,11 +2459,13 @@ function bootstrap(): void {
       if (!selectState.p2Ready) {
         if (event.code === 'ArrowLeft' || event.code === 'ArrowUp') {
           selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+          focusCarouselOnIndex(selectState.p2Index, 2);
           audio.playUiMove();
           return;
         }
         if (event.code === 'ArrowRight' || event.code === 'ArrowDown') {
           selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+          focusCarouselOnIndex(selectState.p2Index, 2);
           audio.playUiMove();
           return;
         }
@@ -2575,11 +2668,113 @@ function bootstrap(): void {
     pressedKeys.clear();
   });
 
-  canvas.addEventListener('click', (event: MouseEvent) => {
+  // Arraste (swipe/drag) e roda do mouse no carrossel da Tela de Seleção
+  let carouselDragPointerId: number | null = null;
+  let carouselDragLastX = 0;
+  let carouselDragLastTime = 0;
+  let carouselDragTotalMove = 0;
+  let suppressClickUntil = 0;
+
+  const clientToWorld = (clientX: number, clientY: number): { wx: number; wy: number } | null => {
     const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const wx = ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH;
-    const wy = ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT;
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      wx: ((clientX - rect.left) / rect.width) * WORLD_WIDTH,
+      wy: ((clientY - rect.top) / rect.height) * WORLD_HEIGHT,
+    };
+  };
+
+  canvas.addEventListener(
+    'wheel',
+    (event: WheelEvent) => {
+      if (screen !== 'select') return;
+      const maxScroll = getCarouselMaxScroll(roster.length);
+      if (maxScroll <= 0) return;
+      event.preventDefault();
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      selectState.scrollVelocity = 0;
+      selectState.targetScrollOffset = Math.max(
+        0,
+        Math.min(maxScroll, selectState.targetScrollOffset + delta * 0.85)
+      );
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener('pointerdown', (event: PointerEvent) => {
+    if (screen !== 'select') return;
+    const maxScroll = getCarouselMaxScroll(roster.length);
+    if (maxScroll <= 0) return;
+    const pt = clientToWorld(event.clientX, event.clientY);
+    if (!pt) return;
+    const { viewportX, viewportY, viewportW, viewportH } = SELECT_CAROUSEL_LAYOUT;
+    if (
+      pt.wx >= viewportX &&
+      pt.wx <= viewportX + viewportW &&
+      pt.wy >= viewportY - 6 &&
+      pt.wy <= viewportY + viewportH + 10
+    ) {
+      carouselDragPointerId = event.pointerId;
+      carouselDragLastX = pt.wx;
+      carouselDragLastTime = performance.now();
+      carouselDragTotalMove = 0;
+      selectState.isDraggingCarousel = true;
+      selectState.scrollVelocity = 0;
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignora se pointer capture não for suportado
+      }
+    }
+  });
+
+  canvas.addEventListener('pointermove', (event: PointerEvent) => {
+    if (carouselDragPointerId !== event.pointerId || screen !== 'select') return;
+    const pt = clientToWorld(event.clientX, event.clientY);
+    if (!pt) return;
+    const now = performance.now();
+    const dx = pt.wx - carouselDragLastX;
+    const dtMs = Math.max(4, now - carouselDragLastTime);
+    carouselDragTotalMove += Math.abs(dx);
+    carouselDragLastX = pt.wx;
+    carouselDragLastTime = now;
+
+    const maxScroll = getCarouselMaxScroll(roster.length);
+    const nextScroll = Math.max(0, Math.min(maxScroll, selectState.scrollOffset - dx));
+    selectState.scrollOffset = nextScroll;
+    selectState.targetScrollOffset = nextScroll;
+
+    const instVel = (-dx / dtMs) * 1000;
+    selectState.scrollVelocity = selectState.scrollVelocity * 0.45 + instVel * 0.55;
+  });
+
+  const endCarouselDrag = (event: PointerEvent): void => {
+    if (carouselDragPointerId !== event.pointerId) return;
+    carouselDragPointerId = null;
+    selectState.isDraggingCarousel = false;
+    try {
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignora
+    }
+    if (carouselDragTotalMove >= 10) {
+      suppressClickUntil = performance.now() + 220;
+      selectState.scrollVelocity = Math.max(-1400, Math.min(1400, selectState.scrollVelocity));
+    } else {
+      selectState.scrollVelocity = 0;
+    }
+  };
+
+  canvas.addEventListener('pointerup', endCarouselDrag);
+  canvas.addEventListener('pointercancel', endCarouselDrag);
+
+  canvas.addEventListener('click', (event: MouseEvent) => {
+    if (performance.now() < suppressClickUntil) return;
+    const pt = clientToWorld(event.clientX, event.clientY);
+    if (!pt) return;
+    const { wx, wy } = pt;
 
     if (IS_DEV_DEBUG && devWarpMenuOpen) {
       const layout = getDevWarpOverlayLayout();
@@ -2654,60 +2849,87 @@ function bootstrap(): void {
         return;
       }
 
-      // 1. Hit-test preciso na faixa inferior do elenco (cada card de personagem)
-      const rosterRects = getSelectRosterRects(roster.length);
-      for (const card of rosterRects) {
-        if (
-          wx >= card.x - 3 &&
-          wx <= card.x + card.w + 3 &&
-          wy >= card.y - 4 &&
-          wy <= card.y + card.h + 6
-        ) {
-          if (selectState.mode === 'lan_client') {
-            if (card.index !== selectState.p2Index) {
-              const delta = card.index > selectState.p2Index ? 'next' : 'prev';
-              lanSession.send({ type: 'client_select_action', action: delta });
-            } else {
-              lanSession.send({ type: 'client_select_action', action: 'toggle_ready' });
-            }
-            return;
-          }
+      // 0. Setas laterais do carrossel rolável (◀ / ▶)
+      const { leftArrow, rightArrow, viewportX, viewportW } = SELECT_CAROUSEL_LAYOUT;
+      if (
+        wx >= leftArrow.x &&
+        wx <= leftArrow.x + leftArrow.w &&
+        wy >= leftArrow.y &&
+        wy <= leftArrow.y + leftArrow.h
+      ) {
+        scrollCarouselByPage(-1);
+        audio.playUiMove();
+        return;
+      }
+      if (
+        wx >= rightArrow.x &&
+        wx <= rightArrow.x + rightArrow.w &&
+        wy >= rightArrow.y &&
+        wy <= rightArrow.y + rightArrow.h
+      ) {
+        scrollCarouselByPage(1);
+        audio.playUiMove();
+        return;
+      }
 
-          const pickingP2 =
-            selectState.mode !== 'story' &&
-            selectState.mode !== 'lan_host' &&
-            selectState.p1Ready &&
-            !selectState.p2Ready;
-
-          if (pickingP2) {
-            if (selectState.p2Index !== card.index) {
-              selectState.p2Index = card.index;
-              audio.playUiMove();
-            } else {
-              selectState.p2Ready = true;
-              audio.playUiConfirm(true);
-              startMatch();
-            }
-            return;
-          }
-
-          if (!selectState.p1Ready) {
-            if (selectState.p1Index !== card.index) {
-              selectState.p1Index = card.index;
-              audio.playUiMove();
-              if (selectState.mode === 'lan_host') syncSelectToClient();
-            } else {
-              selectState.p1Ready = true;
-              audio.playUiConfirm(true);
-              if (selectState.mode === 'story') {
-                handleSelectConfirmStory();
-                return;
+      // 1. Hit-test preciso na faixa rolável do elenco (respeitando o viewport recortado)
+      const rosterRects = getSelectRosterRects(roster.length, selectState.scrollOffset);
+      if (wx >= viewportX && wx <= viewportX + viewportW) {
+        for (const card of rosterRects) {
+          if (
+            wx >= card.x - 2 &&
+            wx <= card.x + card.w + 2 &&
+            wy >= card.y - 4 &&
+            wy <= card.y + card.h + 6
+          ) {
+            if (selectState.mode === 'lan_client') {
+              if (card.index !== selectState.p2Index) {
+                const delta = card.index > selectState.p2Index ? 'next' : 'prev';
+                lanSession.send({ type: 'client_select_action', action: delta });
+              } else {
+                lanSession.send({ type: 'client_select_action', action: 'toggle_ready' });
               }
-              if (selectState.mode === 'lan_host') syncSelectToClient();
-              if (selectState.p1Ready && selectState.p2Ready) startMatch();
+              return;
             }
+
+            const pickingP2 =
+              selectState.mode !== 'story' &&
+              selectState.mode !== 'lan_host' &&
+              selectState.p1Ready &&
+              !selectState.p2Ready;
+
+            if (pickingP2) {
+              if (selectState.p2Index !== card.index) {
+                selectState.p2Index = card.index;
+                focusCarouselOnIndex(card.index, 2);
+                audio.playUiMove();
+              } else {
+                selectState.p2Ready = true;
+                audio.playUiConfirm(true);
+                startMatch();
+              }
+              return;
+            }
+
+            if (!selectState.p1Ready) {
+              if (selectState.p1Index !== card.index) {
+                selectState.p1Index = card.index;
+                focusCarouselOnIndex(card.index, 1);
+                audio.playUiMove();
+                if (selectState.mode === 'lan_host') syncSelectToClient();
+              } else {
+                selectState.p1Ready = true;
+                audio.playUiConfirm(true);
+                if (selectState.mode === 'story') {
+                  handleSelectConfirmStory();
+                  return;
+                }
+                if (selectState.mode === 'lan_host') syncSelectToClient();
+                if (selectState.p1Ready && selectState.p2Ready) startMatch();
+              }
+            }
+            return;
           }
-          return;
         }
       }
 
@@ -2727,9 +2949,11 @@ function bootstrap(): void {
       if (isLeftPanel) {
         if (!selectState.p1Ready && wx < 120) {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
         } else if (!selectState.p1Ready && wx > 300) {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
         } else {
           selectState.p1Ready = !selectState.p1Ready;
@@ -2747,15 +2971,90 @@ function bootstrap(): void {
       if (isRightPanel && selectState.mode !== 'story' && selectState.mode !== 'lan_host') {
         if (!selectState.p2Ready && wx < 500) {
           selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+          focusCarouselOnIndex(selectState.p2Index, 2);
           audio.playUiMove();
         } else if (!selectState.p2Ready && wx > 680) {
           selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+          focusCarouselOnIndex(selectState.p2Index, 2);
           audio.playUiMove();
         } else {
           selectState.p2Ready = !selectState.p2Ready;
           audio.playUiConfirm(selectState.p2Ready);
         }
         if (selectState.p1Ready && selectState.p2Ready) startMatch();
+      }
+      return;
+    }
+
+    // Toque / clique no Lobby de Inscrição do Modo Campeonato (vagas + carrossel compacto)
+    if (screen === 'tournament_setup') {
+      audio.unlock();
+      if (wy < 60 && wx < 180) {
+        audio.playUiConfirm(false);
+        openMenu();
+        return;
+      }
+      const activeSlot = tournamentState.participants[tournamentState.selectedSlot];
+      if (activeSlot && roster.length > 0) {
+        const canEdit =
+          tournamentState.mode !== 'lan_client' ||
+          !activeSlot.peerId ||
+          activeSlot.peerId === tournamentState.myPeerId;
+        const applySlotFighter = (nextIndex: number): void => {
+          if (!canEdit) return;
+          activeSlot.fighterIndex = nextIndex;
+          activeSlot.fighterId = roster[nextIndex].id;
+          audio.playUiMove();
+          if (tournamentState.mode === 'lan_host') {
+            broadcastTournamentSync();
+          } else if (
+            tournamentState.mode === 'lan_client' &&
+            activeSlot.peerId === tournamentState.myPeerId
+          ) {
+            tournamentLan.send({
+              type: 'tournament_claim_slot',
+              slotIndex: activeSlot.slotIndex,
+              name: activeSlot.name,
+              fighterId: activeSlot.fighterId,
+              fighterIndex: activeSlot.fighterIndex,
+              ready: true,
+            });
+          }
+        };
+
+        const tl = TOURNAMENT_CAROUSEL_LAYOUT;
+        if (
+          wx >= tl.leftArrow.x &&
+          wx <= tl.leftArrow.x + tl.leftArrow.w &&
+          wy >= tl.leftArrow.y &&
+          wy <= tl.leftArrow.y + tl.leftArrow.h
+        ) {
+          applySlotFighter(cycleIndex(activeSlot.fighterIndex, -1));
+          return;
+        }
+        if (
+          wx >= tl.rightArrow.x &&
+          wx <= tl.rightArrow.x + tl.rightArrow.w &&
+          wy >= tl.rightArrow.y &&
+          wy <= tl.rightArrow.y + tl.rightArrow.h
+        ) {
+          applySlotFighter(cycleIndex(activeSlot.fighterIndex, 1));
+          return;
+        }
+        if (
+          wx >= tl.viewportX &&
+          wx <= tl.viewportX + tl.viewportW &&
+          wy >= tl.viewportY &&
+          wy <= tl.viewportY + tl.viewportH
+        ) {
+          const tRects = getTournamentRosterRects(roster.length, activeSlot.fighterIndex);
+          for (const card of tRects) {
+            if (wx >= card.x && wx <= card.x + card.w && wy >= card.y && wy <= card.y + card.h) {
+              applySlotFighter(card.index);
+              return;
+            }
+          }
+        }
       }
       return;
     }
@@ -3076,14 +3375,23 @@ function bootstrap(): void {
         handleSelectBack();
         return;
       }
+      if (pad0.shoulderLeftEdge || pad1.shoulderLeftEdge) {
+        scrollCarouselByPage(-1);
+        audio.playUiMove();
+      } else if (pad0.shoulderRightEdge || pad1.shoulderRightEdge) {
+        scrollCarouselByPage(1);
+        audio.playUiMove();
+      }
       if (selectState.mode === 'lan_host') {
         if (!selectState.p1Ready) {
           if (pad0.leftEdge) {
             selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
             syncSelectToClient();
           } else if (pad0.rightEdge) {
             selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
             syncSelectToClient();
           }
@@ -3113,10 +3421,12 @@ function bootstrap(): void {
         if (pad0.leftEdge) {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
           selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
         } else if (pad0.rightEdge) {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
           selectState.p2Index = (selectState.p1Index + 1) % roster.length;
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
         }
         if (pad0.confirmPressed || pad0.startPressed) {
@@ -3128,17 +3438,21 @@ function bootstrap(): void {
         if (!selectState.p1Ready) {
           if (pad0.leftEdge) {
             selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
           } else if (pad0.rightEdge) {
             selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+            focusCarouselOnIndex(selectState.p1Index, 1);
             audio.playUiMove();
           }
         } else if (!selectState.p2Ready) {
           if (pad0.leftEdge) {
             selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+            focusCarouselOnIndex(selectState.p2Index, 2);
             audio.playUiMove();
           } else if (pad0.rightEdge) {
             selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+            focusCarouselOnIndex(selectState.p2Index, 2);
             audio.playUiMove();
           } else if (pad0.upEdge || pad0.downEdge) {
             selectState.difficulty = cycleDifficulty(
@@ -3159,9 +3473,11 @@ function bootstrap(): void {
       if (!selectState.p1Ready) {
         if (pad0.leftEdge || pad0.upEdge) {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
         } else if (pad0.rightEdge || pad0.downEdge) {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
         }
       }
@@ -3174,9 +3490,11 @@ function bootstrap(): void {
       if (!selectState.p2Ready) {
         if (pad1.leftEdge || pad1.upEdge) {
           selectState.p2Index = cycleIndex(selectState.p2Index, -1);
+          focusCarouselOnIndex(selectState.p2Index, 2);
           audio.playUiMove();
         } else if (pad1.rightEdge || pad1.downEdge) {
           selectState.p2Index = cycleIndex(selectState.p2Index, 1);
+          focusCarouselOnIndex(selectState.p2Index, 2);
           audio.playUiMove();
         }
       }
@@ -3560,6 +3878,30 @@ function bootstrap(): void {
       renderTournamentPodium(ctx, tournamentState, roster, assets, { muted: audio.muted });
     } else if (screen === 'select') {
       selectState.animTime += frameDt;
+      const maxScroll = getCarouselMaxScroll(roster.length);
+      if (!selectState.isDraggingCarousel) {
+        if (Math.abs(selectState.scrollVelocity) > 6) {
+          selectState.targetScrollOffset = Math.max(
+            0,
+            Math.min(maxScroll, selectState.targetScrollOffset + selectState.scrollVelocity * frameDt)
+          );
+          selectState.scrollVelocity *= Math.exp(-8.5 * frameDt);
+          if (
+            selectState.targetScrollOffset <= 0 ||
+            selectState.targetScrollOffset >= maxScroll
+          ) {
+            selectState.scrollVelocity = 0;
+          }
+        } else {
+          selectState.scrollVelocity = 0;
+        }
+        selectState.targetScrollOffset = Math.max(0, Math.min(maxScroll, selectState.targetScrollOffset));
+        const lerpAlpha = Math.min(1, frameDt * 14);
+        selectState.scrollOffset += (selectState.targetScrollOffset - selectState.scrollOffset) * lerpAlpha;
+        if (Math.abs(selectState.targetScrollOffset - selectState.scrollOffset) < 0.35) {
+          selectState.scrollOffset = selectState.targetScrollOffset;
+        }
+      }
       if ((selectState.crabUnlockBannerTimer ?? 0) > 0) {
         selectState.crabUnlockBannerTimer = Math.max(
           0,

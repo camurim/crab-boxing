@@ -94,6 +94,11 @@ export interface SelectScreenState {
   p1Ready: boolean;
   p2Ready: boolean;
   animTime: number;
+  scrollOffset: number;
+  targetScrollOffset: number;
+  scrollVelocity: number;
+  isDraggingCarousel: boolean;
+  lastMovedPlayer: 1 | 2;
   crabUnlockBannerTimer?: number;
   crabUnlockFlashTimer?: number;
 }
@@ -2941,21 +2946,53 @@ export interface SelectRosterCardRect {
   h: number;
 }
 
-export function getSelectRosterRects(count: number): SelectRosterCardRect[] {
+export const SELECT_CAROUSEL_LAYOUT = {
+  viewportX: 54,
+  viewportY: 418,
+  viewportW: 692,
+  viewportH: 112,
+  cardW: 94,
+  cardH: 102,
+  gap: 10,
+  padX: 8,
+  leftArrow: { x: 14, y: 422, w: 34, h: 102 },
+  rightArrow: { x: 752, y: 422, w: 34, h: 102 },
+} as const;
+
+export function getCarouselContentWidth(count: number): number {
+  if (count <= 0) return 0;
+  const { cardW, gap, padX } = SELECT_CAROUSEL_LAYOUT;
+  return padX * 2 + count * cardW + Math.max(0, count - 1) * gap;
+}
+
+export function getCarouselMaxScroll(count: number): number {
+  return Math.max(0, getCarouselContentWidth(count) - SELECT_CAROUSEL_LAYOUT.viewportW);
+}
+
+export function computeCarouselTargetForIndex(index: number, count: number): number {
+  const maxScroll = getCarouselMaxScroll(count);
+  if (maxScroll <= 0) return 0;
+  const { cardW, gap, padX, viewportW } = SELECT_CAROUSEL_LAYOUT;
+  const cardCenter = padX + index * (cardW + gap) + cardW / 2;
+  const ideal = cardCenter - viewportW / 2;
+  return Math.max(0, Math.min(maxScroll, ideal));
+}
+
+export function getSelectRosterRects(count: number, scrollOffset = 0): SelectRosterCardRect[] {
   if (count <= 0) return [];
-  const rosterY = 424;
-  const gap = 10;
-  const totalMargin = 80;
-  const cardW = Math.min(126, Math.floor((WORLD_WIDTH - totalMargin - gap * (count - 1)) / count));
-  const cardH = 112;
-  const totalWidth = cardW * count + gap * (count - 1);
-  const startX = (WORLD_WIDTH - totalWidth) / 2;
+  const { viewportX, viewportY, viewportW, cardW, cardH, gap, padX } = SELECT_CAROUSEL_LAYOUT;
+  const contentW = getCarouselContentWidth(count);
+  const baseStartX =
+    contentW < viewportW
+      ? viewportX + (viewportW - contentW) / 2 + padX
+      : viewportX + padX - scrollOffset;
+
   const rects: SelectRosterCardRect[] = [];
   for (let i = 0; i < count; i++) {
     rects.push({
       index: i,
-      x: startX + i * (cardW + gap),
-      y: rosterY,
+      x: baseStartX + i * (cardW + gap),
+      y: viewportY + 5,
       w: cardW,
       h: cardH,
     });
@@ -3101,26 +3138,50 @@ export function renderSelectScreen(
     );
   }
 
-  // Faixa de seleção do elenco (roster)
-  const rosterY = 424;
-  const gap = 10;
-  const totalMargin = 80;
+  // Faixa horizontal rolável (Carrossel escalável para 10, 20+ personagens)
+  const { viewportX, viewportY, viewportW, viewportH, leftArrow, rightArrow } = SELECT_CAROUSEL_LAYOUT;
   const count = roster.length;
-  const cardW = Math.min(126, Math.floor((WORLD_WIDTH - totalMargin - gap * (count - 1)) / count));
-  const cardH = 112;
-  const totalWidth = cardW * count + gap * (count - 1);
-  const startX = (WORLD_WIDTH - totalWidth) / 2;
+  const maxScroll = getCarouselMaxScroll(count);
+  const clampedScroll = Math.max(0, Math.min(maxScroll, selectState.scrollOffset || 0));
+  const cardRects = getSelectRosterRects(count, clampedScroll);
+
+  // Fundo discreto da calha do carrossel
+  ctx.save();
+  ctx.fillStyle = 'rgba(10, 16, 26, 0.72)';
+  ctx.strokeStyle = '#1f2d40';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(viewportX - 2, viewportY - 2, viewportW + 4, viewportH + 4, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Viewport com clipping para esconder cards fora da área visível
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(viewportX, viewportY - 10, viewportW, viewportH + 14);
+  ctx.clip();
 
   for (let i = 0; i < count; i++) {
     const profile = roster[i];
-    const cx = startX + i * (cardW + gap);
+    const rect = cardRects[i];
+    const cx = rect.x;
+    const cy = rect.y;
+    const cardW = rect.w;
+    const cardH = rect.h;
+
+    // Culling rápido para desempenho mesmo com dezenas de lutadores
+    if (cx + cardW < viewportX - 12 || cx > viewportX + viewportW + 12) {
+      continue;
+    }
+
     const isP1 = i === selectState.p1Index;
     const isP2 = selectState.mode !== 'story' && i === selectState.p2Index;
     const isKonamiSecret = Boolean(profile.konamiUnlock);
 
     ctx.save();
     if (isKonamiSecret) {
-      const cardGrad = ctx.createLinearGradient(cx, rosterY, cx, rosterY + cardH);
+      const cardGrad = ctx.createLinearGradient(cx, cy, cx, cy + cardH);
       cardGrad.addColorStop(0, '#0c3547');
       cardGrad.addColorStop(1, '#101d2e');
       ctx.fillStyle = cardGrad;
@@ -3128,7 +3189,7 @@ export function renderSelectScreen(
       ctx.fillStyle = isP1 || isP2 ? '#1b2838' : '#101722';
     }
     ctx.beginPath();
-    ctx.roundRect(cx, rosterY, cardW, cardH, 8);
+    ctx.roundRect(cx, cy, cardW, cardH, 8);
     ctx.fill();
 
     if (isP1 && isP2) {
@@ -3137,11 +3198,11 @@ export function renderSelectScreen(
       ctx.stroke();
     } else if (isP1) {
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
     } else if (isP2) {
       ctx.strokeStyle = '#ff6b4a';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
     } else if (isKonamiSecret) {
       const shimmer = 0.65 + Math.sin(selectState.animTime * 6) * 0.35;
@@ -3158,13 +3219,13 @@ export function renderSelectScreen(
     if (isKonamiSecret) {
       ctx.fillStyle = '#00B4D8';
       ctx.beginPath();
-      ctx.roundRect(cx + cardW / 2 - 28, rosterY - 8, 56, 15, 5);
+      ctx.roundRect(cx + cardW / 2 - 26, cy - 7, 52, 14, 5);
       ctx.fill();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '900 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '900 8px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = '#04121c';
-      ctx.fillText('SECRETO', cx + cardW / 2, rosterY - 0.5);
+      ctx.fillText('SECRETO', cx + cardW / 2, cy);
     }
 
     // Ícone headHud com fallback inteligente (headHud -> headNormal -> vetorial)
@@ -3172,8 +3233,8 @@ export function renderSelectScreen(
     drawCircularPortrait(
       ctx,
       cx + cardW / 2,
-      rosterY + 42,
-      26,
+      cy + 36,
+      24,
       iconImg,
       profile,
       1,
@@ -3182,28 +3243,140 @@ export function renderSelectScreen(
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#e2e8f0';
-    const shortName = profile.name.length > 13 ? `${profile.name.slice(0, 12)}…` : profile.name;
-    ctx.fillText(shortName, cx + cardW / 2, rosterY + 84);
+    const shortName = profile.name.length > 11 ? `${profile.name.slice(0, 10)}…` : profile.name;
+    ctx.fillText(shortName, cx + cardW / 2, cy + 74);
 
     if (isP1 || isP2) {
       const p2Short = selectState.mode === '1p_cpu' ? 'CPU' : 'P2';
-      ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       if (isP1 && isP2) {
         ctx.fillStyle = '#ffd166';
-        ctx.fillText(`P1 · ${p2Short}`, cx + cardW / 2, rosterY + 100);
+        ctx.fillText(`P1 · ${p2Short}`, cx + cardW / 2, cy + 90);
       } else if (isP1) {
         ctx.fillStyle = '#38bdf8';
-        ctx.fillText('P1', cx + cardW / 2, rosterY + 100);
+        ctx.fillText('P1', cx + cardW / 2, cy + 90);
       } else {
         ctx.fillStyle = '#ff6b4a';
-        ctx.fillText(p2Short, cx + cardW / 2, rosterY + 100);
+        ctx.fillText(p2Short, cx + cardW / 2, cy + 90);
       }
     }
 
     ctx.restore();
   }
+
+  // Gradientes sutis de profundidade (fade) nas bordas quando há mais lutadores fora da tela
+  const canScrollLeft = clampedScroll > 2;
+  const canScrollRight = clampedScroll < maxScroll - 2;
+  if (canScrollLeft) {
+    const fadeL = ctx.createLinearGradient(viewportX, 0, viewportX + 34, 0);
+    fadeL.addColorStop(0, 'rgba(13, 20, 32, 0.94)');
+    fadeL.addColorStop(1, 'rgba(13, 20, 32, 0)');
+    ctx.fillStyle = fadeL;
+    ctx.fillRect(viewportX, viewportY, 34, viewportH);
+  }
+  if (canScrollRight) {
+    const fadeR = ctx.createLinearGradient(viewportX + viewportW - 34, 0, viewportX + viewportW, 0);
+    fadeR.addColorStop(0, 'rgba(13, 20, 32, 0)');
+    fadeR.addColorStop(1, 'rgba(13, 20, 32, 0.94)');
+    ctx.fillStyle = fadeR;
+    ctx.fillRect(viewportX + viewportW - 34, viewportY, 34, viewportH);
+  }
+
+  ctx.restore();
+
+  // Setas laterais luminosas ◀ e ▶ (pulsam quando há mais lutadores na direção)
+  const drawCarouselArrow = (
+    rect: { x: number; y: number; w: number; h: number },
+    symbol: '◀' | '▶',
+    active: boolean,
+    offscreenTag: string | null,
+    tagColor: string
+  ): void => {
+    const pulse = active ? 0.72 + Math.sin(selectState.animTime * 6.5) * 0.28 : 0.25;
+    ctx.save();
+    ctx.fillStyle = active ? 'rgba(26, 41, 60, 0.9)' : 'rgba(15, 23, 36, 0.45)';
+    ctx.strokeStyle = active ? `rgba(255, 209, 102, ${pulse})` : '#1e293b';
+    ctx.lineWidth = active ? 2 : 1.2;
+    ctx.beginPath();
+    ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = active ? `rgba(255, 209, 102, ${pulse})` : '#475569';
+    ctx.fillText(symbol, rect.x + rect.w / 2, rect.y + rect.h / 2);
+
+    if (offscreenTag) {
+      ctx.font = '900 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = tagColor;
+      ctx.fillText(offscreenTag, rect.x + rect.w / 2, rect.y + rect.h - 12);
+    }
+    ctx.restore();
+  };
+
+  // Verifica se algum cursor (P1 ou P2) ficou fora da janela visível para exibir indicador na seta
+  const p1Rect = cardRects[selectState.p1Index];
+  const p2Rect = selectState.mode !== 'story' ? cardRects[selectState.p2Index] : undefined;
+  const p1OffLeft = Boolean(p1Rect && p1Rect.x + p1Rect.w < viewportX + 8);
+  const p1OffRight = Boolean(p1Rect && p1Rect.x > viewportX + viewportW - 8);
+  const p2OffLeft = Boolean(p2Rect && p2Rect.x + p2Rect.w < viewportX + 8);
+  const p2OffRight = Boolean(p2Rect && p2Rect.x > viewportX + viewportW - 8);
+
+  const leftTag = p1OffLeft ? 'P1' : p2OffLeft ? (selectState.mode === '1p_cpu' ? 'CPU' : 'P2') : null;
+  const leftTagColor = p1OffLeft ? '#38bdf8' : '#ff6b4a';
+  const rightTag = p1OffRight ? 'P1' : p2OffRight ? (selectState.mode === '1p_cpu' ? 'CPU' : 'P2') : null;
+  const rightTagColor = p1OffRight ? '#38bdf8' : '#ff6b4a';
+
+  drawCarouselArrow(leftArrow, '◀', canScrollLeft, leftTag, leftTagColor);
+  drawCarouselArrow(rightArrow, '▶', canScrollRight, rightTag, rightTagColor);
+
+  // Barra fina de progresso + indicador de paginação abaixo da faixa
+  const barW = 220;
+  const barH = 5;
+  const barX = (WORLD_WIDTH - barW) / 2;
+  const barY = 540;
+  ctx.save();
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 3);
+  ctx.fill();
+
+  if (maxScroll > 0) {
+    const thumbRatio = Math.min(1, viewportW / Math.max(viewportW, getCarouselContentWidth(count)));
+    const thumbW = Math.max(36, barW * thumbRatio);
+    const thumbX = barX + (clampedScroll / maxScroll) * (barW - thumbW);
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.roundRect(thumbX, barY, thumbW, barH, 3);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 3);
+    ctx.fill();
+  }
+
+  // Indicador textual discreto de página / total de lutadores
+  const visiblePerPage = Math.max(1, Math.floor(viewportW / (SELECT_CAROUSEL_LAYOUT.cardW + SELECT_CAROUSEL_LAYOUT.gap)));
+  const totalPages = Math.max(1, Math.ceil(count / visiblePerPage));
+  const currentPage =
+    maxScroll <= 0
+      ? 1
+      : Math.min(totalPages, Math.max(1, Math.round((clampedScroll / maxScroll) * (totalPages - 1)) + 1));
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#64748b';
+  ctx.fillText(
+    `PÁG ${currentPage}/${totalPages} · ${count} LUTADORES · ARRASTE / SCROLL / Q·E`,
+    viewportX + viewportW,
+    543
+  );
+  ctx.restore();
 
   // Efeito dramático de desbloqueio do Crab, o Guaiamu (Konami Code!)
   const unlockBanner = selectState.crabUnlockBannerTimer ?? 0;
@@ -3863,6 +4036,41 @@ export function renderLanLobby(
 // ============================================================================
 // MODO CAMPEONATO — LOBBY DE INSCRIÇÃO (4 A 8 PARTICIPANTES)
 // ============================================================================
+export const TOURNAMENT_CAROUSEL_LAYOUT = {
+  viewportX: 60,
+  viewportY: 474,
+  viewportW: 680,
+  viewportH: 52,
+  cardW: 78,
+  cardH: 46,
+  gap: 8,
+  padX: 6,
+  leftArrow: { x: 26, y: 474, w: 30, h: 52 },
+  rightArrow: { x: 744, y: 474, w: 30, h: 52 },
+} as const;
+
+export function getTournamentCarouselScrollForIndex(index: number, count: number): number {
+  const { viewportW, cardW, gap, padX } = TOURNAMENT_CAROUSEL_LAYOUT;
+  const contentW = padX * 2 + count * cardW + Math.max(0, count - 1) * gap;
+  const maxScroll = Math.max(0, contentW - viewportW);
+  if (maxScroll <= 0) return 0;
+  const center = padX + index * (cardW + gap) + cardW / 2;
+  return Math.max(0, Math.min(maxScroll, center - viewportW / 2));
+}
+
+export function getTournamentRosterRects(count: number, selectedIndex: number): SelectRosterCardRect[] {
+  const { viewportX, viewportY, viewportW, cardW, cardH, gap, padX } = TOURNAMENT_CAROUSEL_LAYOUT;
+  const contentW = padX * 2 + count * cardW + Math.max(0, count - 1) * gap;
+  const scroll = getTournamentCarouselScrollForIndex(selectedIndex, count);
+  const startX =
+    contentW < viewportW ? viewportX + (viewportW - contentW) / 2 + padX : viewportX + padX - scroll;
+  const rects: SelectRosterCardRect[] = [];
+  for (let i = 0; i < count; i++) {
+    rects.push({ index: i, x: startX + i * (cardW + gap), y: viewportY + 3, w: cardW, h: cardH });
+  }
+  return rects;
+}
+
 export function renderTournamentSetup(
   ctx: CanvasRenderingContext2D,
   tournament: TournamentState,
@@ -4050,6 +4258,69 @@ export function renderTournamentSetup(
     ctx.restore();
   }
 
+  // Faixa compacta rolável de lutadores para a vaga selecionada no Campeonato
+  const activeSlot = tournament.participants[tournament.selectedSlot];
+  if (activeSlot && roster.length > 0) {
+    const tLayout = TOURNAMENT_CAROUSEL_LAYOUT;
+    const tRects = getTournamentRosterRects(roster.length, activeSlot.fighterIndex);
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 16, 26, 0.85)';
+    ctx.strokeStyle = '#243447';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(tLayout.viewportX - 2, tLayout.viewportY - 1, tLayout.viewportW + 4, tLayout.viewportH + 2, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.rect(tLayout.viewportX, tLayout.viewportY, tLayout.viewportW, tLayout.viewportH);
+    ctx.clip();
+
+    for (let i = 0; i < roster.length; i++) {
+      const f = roster[i];
+      const r = tRects[i];
+      if (r.x + r.w < tLayout.viewportX - 8 || r.x > tLayout.viewportX + tLayout.viewportW + 8) continue;
+      const isChosen = i === activeSlot.fighterIndex;
+      ctx.save();
+      ctx.fillStyle = isChosen ? '#1d324d' : f.konamiUnlock ? '#0b2b3b' : '#111a26';
+      ctx.strokeStyle = isChosen ? '#ffd166' : f.konamiUnlock ? '#00B4D8' : '#253345';
+      ctx.lineWidth = isChosen ? 2.2 : 1.2;
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      drawCircularPortrait(
+        ctx,
+        r.x + 20,
+        r.y + r.h / 2,
+        14,
+        assets.getHeadHud(f.id),
+        f,
+        1,
+        f.visualStyle.gloveColor
+      );
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = isChosen ? '#ffd166' : '#cbd5e1';
+      const sn = f.name.length > 7 ? `${f.name.slice(0, 6)}…` : f.name;
+      ctx.fillText(sn, r.x + 38, r.y + r.h / 2);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Setinhas indicadoras laterais da faixa do campeonato
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('◀', tLayout.viewportX - 18, tLayout.viewportY + tLayout.viewportH / 2);
+    ctx.fillText('▶', tLayout.viewportX + tLayout.viewportW + 18, tLayout.viewportY + tLayout.viewportH / 2);
+    ctx.restore();
+  }
+
   // Mensagem de status/erro
   const banner = tournament.errorMessage || tournament.statusMessage;
   if (banner) {
@@ -4058,14 +4329,14 @@ export function renderTournamentSetup(
     ctx.strokeStyle = isErr ? '#f87171' : '#4ade80';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(36, 492, WORLD_WIDTH - 72, 28, 6);
+    ctx.roundRect(36, 444, WORLD_WIDTH - 72, 24, 6);
     ctx.fill();
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = isErr ? '#fca5a5' : '#86efac';
-    ctx.fillText(banner, WORLD_WIDTH / 2, 506);
+    ctx.fillText(banner, WORLD_WIDTH / 2, 456);
   }
 
   // Rodapé de comandos
