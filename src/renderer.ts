@@ -1502,6 +1502,81 @@ function drawSpecialAuraEffect(
       break;
     }
 
+    case 'grau_blood_strike': {
+      // Xiney ("Soco do Grau"): rastro carmesim/plasma de empinada + respingos cartunescos vermelho-sangue e bordô
+      const auraGrad = ctx.createRadialGradient(
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS * 0.4,
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS + 30 + ext * 18
+      );
+      auraGrad.addColorStop(0, 'rgba(220, 38, 38, 0.42)');
+      auraGrad.addColorStop(0.55, 'rgba(127, 29, 29, 0.28)');
+      auraGrad.addColorStop(1, 'rgba(127, 29, 29, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 30 + ext * 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Linhas de velocidade / "grau" carmesim saindo por trás do corpo
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const dy = (i - 1.5) * 14;
+        const len = 34 + ext * 44 + (i % 2) * 12;
+        ctx.strokeStyle = i % 2 === 0 ? '#DC2626' : '#7F1D1D';
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 4 - (i % 2);
+        ctx.beginPath();
+        ctx.moveTo(fighter.x - f * 12, fighter.y + dy);
+        ctx.lineTo(fighter.x - f * (12 + len), fighter.y + dy + f * 6);
+        ctx.stroke();
+      }
+
+      // Arco de plasma carmesim e respingos estilizados na luva atacante
+      if (ext > 0.1) {
+        const arcR = 20 + ext * 18;
+        ctx.strokeStyle = '#DC2626';
+        ctx.globalAlpha = 0.92;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(
+          glovePos.x - f * 6,
+          glovePos.y,
+          arcR,
+          f > 0 ? -Math.PI * 0.55 : Math.PI * 0.45,
+          f > 0 ? Math.PI * 0.55 : Math.PI * 1.55
+        );
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FCA5A5';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(
+          glovePos.x - f * 4,
+          glovePos.y,
+          arcR - 5,
+          f > 0 ? -Math.PI * 0.42 : Math.PI * 0.58,
+          f > 0 ? Math.PI * 0.42 : Math.PI * 1.42
+        );
+        ctx.stroke();
+
+        // Gotículas/respingos bordô e carmesim cartunescos
+        for (let k = 0; k < 6; k++) {
+          const a = (f > 0 ? 0 : Math.PI) + ((k - 2.5) / 2.5) * 0.85;
+          const dist = 16 + ext * 26 + (k % 2) * 9;
+          const sx = glovePos.x + Math.cos(a) * dist;
+          const sy = glovePos.y + Math.sin(a) * dist;
+          ctx.fillStyle = k % 2 === 0 ? '#DC2626' : '#7F1D1D';
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 5.5, 3, a, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+
     case 'drumstick_melody': {
       // Denilson ("Soco das Baquetas"): aura azul-royal/dourada + ondas sonoras + brilho nas luvas
       const auraGrad = ctx.createRadialGradient(
@@ -1815,6 +1890,17 @@ function drawFighter(
     const activeGlove =
       fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
     drawSpecialAuraEffect(ctx, fighter, activeGlove);
+  }
+
+  // Xiney ("grau_blood_strike"): empinada ("grau") agressiva do corpo durante o especial!
+  if (isSpecialVisualActive && effectType === 'grau_blood_strike') {
+    const ext = getPunchExtension(fighter.punch);
+    const tiltAngle = -fighter.facing * (0.24 + ext * 0.24);
+    const wheelieScale = 1 + ext * 0.11;
+    ctx.translate(fighter.x, fighter.y);
+    ctx.rotate(tiltAngle);
+    ctx.scale(wheelieScale, wheelieScale);
+    ctx.translate(-fighter.x, -fighter.y);
   }
 
   // Aura pulsante ao redor das luvas quando o Especial está PRONTO (100%)

@@ -482,6 +482,18 @@ export class ArcadeAudio {
         this.tone(ctx, now + 0.38, 220, 68, 0.16, 'triangle', 0.24);
         break;
       }
+      case 'grau_blood_strike': {
+        // Xiney ("Soco do Grau"): acelerada curta de moto no "grau" + estalo seco e grave de impacto
+        // 1. Giro rápido de motor (vruuum!)
+        this.tone(ctx, now, 72, 240, 0.22, 'sawtooth', 0.16);
+        this.tone(ctx, now + 0.02, 108, 360, 0.2, 'square', 0.08);
+        this.filteredNoise(ctx, now, 0.22, 'bandpass', 520, 1.4, 0.16);
+        // 2. Estalo seco + grave agressivo no golpe
+        this.tone(ctx, now + 0.21, 160, 44, 0.22, 'sine', 0.3);
+        this.filteredNoise(ctx, now + 0.21, 0.12, 'bandpass', 980, 1.1, 0.26);
+        this.tone(ctx, now + 0.21, 260, 72, 0.14, 'sawtooth', 0.14);
+        break;
+      }
       case 'drumstick_melody': {
         // Virada rápida de bateria (tum-tá-tum-tá-tssss!) + acorde musical ascendente
         // Tum 1 (tom médio)

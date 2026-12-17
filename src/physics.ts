@@ -67,6 +67,7 @@ export type SpecialEffectType =
   | 'holy_beam'
   | 'coin_shower'
   | 'drumstick_melody'
+  | 'grau_blood_strike'
   | 'tidal_wave'
   | 'crab_stealth'
   | 'comeback_uppercut'
@@ -122,6 +123,8 @@ export interface FighterProfile {
   id: string;
   name: string;
   tagline?: string;
+  nickname?: string;
+  styleTag?: string;
   secret?: boolean;
   konamiUnlock?: boolean;
   unlockable?: boolean;
@@ -439,6 +442,43 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       name: 'Soco das Baquetas',
       effectType: 'drumstick_melody',
       color: '#38BDF8',
+      damagePoints: 10,
+    },
+  },
+  {
+    id: 'xiney',
+    name: 'Xiney',
+    tagline: 'O Carcará Sanguinolento',
+    nickname: 'O Carcará Sanguinolento',
+    styleTag: 'Moto / Carcará Sanguinolento',
+    secret: false,
+    countryName: 'Vish!',
+    mapCoords: { x: 0.31, y: 0.72 },
+    headNormal: 'heads/xiney_topdown.png',
+    headHit: 'heads/xiney_hit.png',
+    headSelect: 'heads/xiney_select.png',
+    headHud: 'heads/xiney_hud.png',
+    headWin: 'heads/xiney_win.png',
+    headLose: 'heads/xiney_lose.png',
+    winQuotes: [
+      '...',
+      'No grau, sem dó, só hemoglobina!',
+      'Carcará não perdoa. Próximo!',
+    ],
+    visualStyle: {
+      skinColor: '#C9824B',
+      hairColor: '#1C1512',
+      headPlaceholder: 'classic',
+      armType: 'muscular',
+      armColor: '#C9824B',
+      gloveColor: '#B91C1C',
+      wristbandColor: '#111111',
+      armScale: 1.12,
+    },
+    special: {
+      name: 'Soco do Grau',
+      effectType: 'grau_blood_strike',
+      color: '#DC2626',
       damagePoints: 10,
     },
   },
@@ -1239,6 +1279,31 @@ function spawnSpecialParticles(
     return;
   }
 
+  if (effectType === 'grau_blood_strike') {
+    // Respingos carmesim/plasma estilizados + estrelas de impacto (Xiney - Soco do Grau)
+    const palette = ['#DC2626', '#991B1B', '#7F1D1D', '#EF4444', '#FFD700'];
+    for (let i = 0; i < 20; i++) {
+      const spread = (Math.random() - 0.5) * Math.PI * 1.45;
+      const angle = (dirX > 0 ? 0 : Math.PI) + spread;
+      const speed = 130 + Math.random() * 230;
+      const isStar = i % 5 === 0;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 20,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10),
+        size: isStar ? 7.5 + Math.random() * 3 : 4.5 + Math.random() * 4.5,
+        color: isStar ? '#FFD700' : palette[i % 4],
+        shape: isStar ? 'star' : 'dot',
+        elapsed: 0,
+        duration: 0.42 + Math.random() * 0.28,
+      });
+    }
+    return;
+  }
+
   if (effectType === 'drumstick_melody') {
     // Rajada em leque de notas musicais coloridas (♪ ♫ ♩ ♬) e baquetas giratórias (Denilson - Soco das Baquetas)
     const glyphs = ['♪', '♫', '♩', '♬'];
@@ -1649,7 +1714,8 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         special.effectType === 'tidal_wave' ||
         special.effectType === 'gavel_slam' ||
         special.effectType === 'comeback_uppercut' ||
-        special.effectType === 'crimson_vortex'
+        special.effectType === 'crimson_vortex' ||
+        special.effectType === 'grau_blood_strike'
           ? FIGHTER_CONSTANTS.roarHeavyKnockbackSpeed
           : FIGHTER_CONSTANTS.specialKnockbackSpeed;
       defender.knockbackVx = attacker.facing * knockSpeed;
@@ -1668,14 +1734,18 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       state.shakeTimer =
         special.effectType === 'gavel_slam'
           ? 0.44
-          : special.effectType === 'roar_heavy' || special.effectType === 'crimson_vortex'
+          : special.effectType === 'roar_heavy' ||
+              special.effectType === 'crimson_vortex' ||
+              special.effectType === 'grau_blood_strike'
             ? 0.36
             : 0.28;
       state.shakeIntensity =
         special.effectType === 'gavel_slam'
           ? 19
-          : special.effectType === 'roar_heavy' || special.effectType === 'crimson_vortex'
-            ? 15
+          : special.effectType === 'roar_heavy' ||
+              special.effectType === 'crimson_vortex' ||
+              special.effectType === 'grau_blood_strike'
+            ? 14
             : 11;
 
       state.floatingEffects.push({
@@ -1698,7 +1768,8 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
             ? 54
             : special.effectType === 'roar_heavy' ||
                 special.effectType === 'comeback_uppercut' ||
-                special.effectType === 'crimson_vortex'
+                special.effectType === 'crimson_vortex' ||
+                special.effectType === 'grau_blood_strike'
               ? 46
               : 38,
         elapsed: 0,
