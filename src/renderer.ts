@@ -1262,7 +1262,8 @@ function drawSpringArm(
 function drawSpecialAuraEffect(
   ctx: CanvasRenderingContext2D,
   fighter: Fighter,
-  glovePos: { x: number; y: number }
+  glovePos: { x: number; y: number },
+  opponent?: Fighter
 ): void {
   if (
     !fighter.specialActive ||
@@ -1497,6 +1498,203 @@ function drawSpecialAuraEffect(
           f > 0 ? -Math.PI * 0.45 : Math.PI * 0.55,
           f > 0 ? Math.PI * 0.45 : Math.PI * 1.45
         );
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'camera_flash_punch': {
+      // All-Z ("Soco Fotográfico"):
+      // Fase 1 (~0.15s): moldura de visor de câmera "[   ]" + ponto vermelho REC enquadrando o rosto/nariz do oponente
+      // Fase 2 (>=0.15s): flash fotográfico branco/amarelo com expansão rápida, fade-out suave e reflexos de lente
+      const targetX = opponent ? opponent.x : fighter.x + f * 120;
+      const targetY = opponent ? opponent.y : fighter.y;
+
+      if (fighter.punch.elapsed < 0.15) {
+        const focusProg = Math.min(1, fighter.punch.elapsed / 0.15);
+        const halfW = 48 - focusProg * 11;
+        const halfH = 44 - focusProg * 9;
+        const cornerLen = 13;
+
+        // Cantoneiras [   ] do visor de câmera
+        ctx.strokeStyle = focusProg > 0.7 ? '#4ADE80' : '#FDE047';
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.92;
+        const signs: Array<[number, number]> = [
+          [-1, -1],
+          [1, -1],
+          [-1, 1],
+          [1, 1],
+        ];
+        for (const [sx, sy] of signs) {
+          const cx = targetX + sx * halfW;
+          const cy = targetY + sy * halfH;
+          ctx.beginPath();
+          ctx.moveTo(cx - sx * cornerLen, cy);
+          ctx.lineTo(cx, cy);
+          ctx.lineTo(cx, cy - sy * cornerLen);
+          ctx.stroke();
+        }
+
+        // Mira central de foco no nariz/rosto
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.8)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(targetX - 8, targetY);
+        ctx.lineTo(targetX + 8, targetY);
+        ctx.moveTo(targetX, targetY - 8);
+        ctx.lineTo(targetX, targetY + 8);
+        ctx.stroke();
+
+        // Ponto vermelho REC no canto superior esquerdo do visor
+        ctx.fillStyle = '#EF4444';
+        ctx.beginPath();
+        ctx.arc(targetX - halfW + 10, targetY - halfH - 9, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = '#FEF08A';
+        ctx.fillText('REC', targetX - halfW + 18, targetY - halfH - 9);
+      } else {
+        // Disparo do flash branco/amarelo com expansão rápida e fade-out confortável
+        const flashElapsed = fighter.punch.elapsed - 0.15;
+        const flashDur = Math.max(0.15, fighter.punch.duration - 0.15);
+        const flashT = Math.min(1, flashElapsed / flashDur);
+        const fade = Math.max(0, 1 - flashT);
+
+        // Cone direcional de luz do flash saindo da luva
+        const coneLen = 90 + flashT * 115;
+        const coneGrad = ctx.createRadialGradient(
+          glovePos.x,
+          glovePos.y,
+          6,
+          glovePos.x + f * (coneLen * 0.45),
+          glovePos.y,
+          coneLen
+        );
+        coneGrad.addColorStop(0, `rgba(255, 255, 255, ${0.62 * fade})`);
+        coneGrad.addColorStop(0.42, `rgba(253, 224, 71, ${0.46 * fade})`);
+        coneGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.arc(glovePos.x + f * (coneLen * 0.3), glovePos.y, coneLen, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Anéis de reflexo de lente (lens flare)
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.75 * fade})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(glovePos.x, glovePos.y, 18 + flashT * 52, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(253, 224, 71, ${0.65 * fade})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(glovePos.x + f * 32, glovePos.y, 12 + flashT * 28, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Estrela brilhante na ponta da luva
+        const starR = (16 + ext * 14) * fade;
+        if (starR > 2) {
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(glovePos.x - starR, glovePos.y);
+          ctx.lineTo(glovePos.x + starR, glovePos.y);
+          ctx.moveTo(glovePos.x, glovePos.y - starR);
+          ctx.lineTo(glovePos.x, glovePos.y + starR);
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case 'ritalina_focus_rush': {
+      // Gabiru ("Soco Ritalina"):
+      // Fase 1 (~0.15s): balõezinhos e pontos de interrogação "?" acima da cabeça ("o que eu ia fazer mesmo?")
+      // Fase 2 (>=0.15s): aura azul-ciano/branca de HIPERFOCO + investida veloz em linha reta com linhas de velocidade
+      if (fighter.punch.elapsed < 0.15) {
+        const phaseT = fighter.punch.elapsed / 0.15;
+        const bob = Math.sin(phaseT * Math.PI) * 6;
+        const bx = fighter.x;
+        const by = fighter.y - VISUAL_HEAD_RADIUS - 20 - bob;
+
+        // Balõezinhos de pensamento subindo da cabeça
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#06B6D4';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(bx - 6, by + 18, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(bx + 2, by + 10, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Nuvem/balão principal com "?"
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+        ctx.strokeStyle = '#06B6D4';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(bx - 24, by - 16, 48, 24, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = '#0E7490';
+        ctx.fillText('? ? ?', bx, by - 3.5);
+      } else {
+        // Aura azul-ciano e branca de HIPERFOCO
+        const auraGrad = ctx.createRadialGradient(
+          fighter.x,
+          fighter.y,
+          VISUAL_HEAD_RADIUS * 0.4,
+          fighter.x,
+          fighter.y,
+          VISUAL_HEAD_RADIUS + 34 + ext * 18
+        );
+        auraGrad.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
+        auraGrad.addColorStop(0.45, 'rgba(6, 182, 212, 0.44)');
+        auraGrad.addColorStop(1, 'rgba(6, 182, 212, 0)');
+        ctx.fillStyle = auraGrad;
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 34 + ext * 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Linhas de velocidade de investida em linha reta
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 5; i++) {
+          const dy = (i - 2) * 13;
+          const len = 46 + ext * 58 + (i % 2) * 16;
+          ctx.strokeStyle = i % 2 === 0 ? '#06B6D4' : '#FFFFFF';
+          ctx.globalAlpha = 0.88;
+          ctx.lineWidth = i % 2 === 0 ? 4 : 2.5;
+          ctx.beginPath();
+          ctx.moveTo(fighter.x - f * 10, fighter.y + dy);
+          ctx.lineTo(fighter.x - f * (10 + len), fighter.y + dy);
+          ctx.stroke();
+        }
+
+        // Brilho intenso de hiperfoco na luva atacante + estrela ciano/branca
+        const glowR = 16 + ext * 12;
+        ctx.fillStyle = 'rgba(103, 232, 249, 0.72)';
+        ctx.beginPath();
+        ctx.arc(glovePos.x, glovePos.y, glowR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(glovePos.x - glowR * 1.1, glovePos.y);
+        ctx.lineTo(glovePos.x + glowR * 1.1, glovePos.y);
+        ctx.moveTo(glovePos.x, glovePos.y - glowR * 1.1);
+        ctx.lineTo(glovePos.x, glovePos.y + glowR * 1.1);
         ctx.stroke();
       }
       break;
@@ -1863,7 +2061,8 @@ function drawSpecialAuraEffect(
 function drawFighter(
   ctx: CanvasRenderingContext2D,
   fighter: Fighter,
-  assets: AssetManager
+  assets: AssetManager,
+  opponent?: Fighter
 ): void {
   const geom = getFighterGeometry(fighter);
   const armSprite = assets.getArmSprite(fighter.profile.id);
@@ -1889,7 +2088,7 @@ function drawFighter(
   if (isSpecialVisualActive) {
     const activeGlove =
       fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
-    drawSpecialAuraEffect(ctx, fighter, activeGlove);
+    drawSpecialAuraEffect(ctx, fighter, activeGlove, opponent);
   }
 
   // Xiney ("grau_blood_strike"): empinada ("grau") agressiva do corpo durante o especial!
@@ -2475,8 +2674,8 @@ export function renderGame(
   }
 
   drawRing(ctx);
-  drawFighter(ctx, state.fighters[0], assets);
-  drawFighter(ctx, state.fighters[1], assets);
+  drawFighter(ctx, state.fighters[0], assets, state.fighters[1]);
+  drawFighter(ctx, state.fighters[1], assets, state.fighters[0]);
   drawEffects(ctx, state);
   ctx.restore();
 

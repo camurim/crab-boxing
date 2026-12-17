@@ -482,6 +482,34 @@ export class ArcadeAudio {
         this.tone(ctx, now + 0.38, 220, 68, 0.16, 'triangle', 0.24);
         break;
       }
+      case 'camera_flash_punch': {
+        // All-Z ("Soco Fotográfico"): bipe rápido de foco automático (bip-bip) + clique de obturador (tchik!) + flash
+        // 1. Autofoco (bip-bip agudo)
+        this.tone(ctx, now, 1760, 1760, 0.045, 'sine', 0.11);
+        this.tone(ctx, now + 0.065, 2093, 2093, 0.055, 'sine', 0.12);
+        // 2. Clique seco mecânico do obturador (tchik!) em 0.15s
+        this.filteredNoise(ctx, now + 0.15, 0.035, 'highpass', 2400, 1.5, 0.28);
+        this.tone(ctx, now + 0.15, 920, 260, 0.04, 'square', 0.14);
+        // 3. Whoosh brilhante do flash + impacto firme
+        this.filteredNoise(ctx, now + 0.17, 0.22, 'bandpass', 1650, 0.9, 0.17);
+        this.tone(ctx, now + 0.17, 680, 1420, 0.16, 'triangle', 0.1);
+        this.tone(ctx, now + 0.24, 180, 52, 0.18, 'sine', 0.24);
+        break;
+      }
+      case 'ritalina_focus_rush': {
+        // Gabiru ("Soco Ritalina"): som cômico de dúvida ("?") seguido de whoosh agudo de hiperfoco + impacto seco
+        // 1. Nota de dúvida/curiosidade subindo levemente (0.00s..0.13s)
+        this.tone(ctx, now, 340, 540, 0.12, 'triangle', 0.13);
+        this.tone(ctx, now + 0.05, 420, 660, 0.08, 'sine', 0.09);
+        // 2. Whoosh agudo e acelerado de hiperfoco (0.15s)
+        this.tone(ctx, now + 0.15, 520, 1860, 0.2, 'sawtooth', 0.13);
+        this.tone(ctx, now + 0.15, 780, 2240, 0.18, 'triangle', 0.11);
+        this.filteredNoise(ctx, now + 0.15, 0.22, 'highpass', 1400, 1.2, 0.18);
+        // 3. Impacto seco no acerto
+        this.tone(ctx, now + 0.31, 210, 62, 0.14, 'square', 0.16);
+        this.filteredNoise(ctx, now + 0.31, 0.09, 'bandpass', 1150, 1.0, 0.22);
+        break;
+      }
       case 'grau_blood_strike': {
         // Xiney ("Soco do Grau"): acelerada curta de moto no "grau" + estalo seco e grave de impacto
         // 1. Giro rápido de motor (vruuum!)

@@ -311,6 +311,80 @@
     }
   },
   {
+    "id": "gabiru",
+    "name": "Gabiru",
+    "tagline": "O Esquecido",
+    "nickname": "O Esquecido",
+    "styleTag": "O Esquecido / TDAH Turbo",
+    "secret": false,
+    "countryName": "A Pequena Aldeia",
+    "mapCoords": { "x": 0.64, "y": 0.77 },
+    "headNormal": "heads/gabiru_topdown.png",
+    "headHit": "heads/gabiru_hit.png",
+    "headSelect": "heads/gabiru_select.png",
+    "headHud": "heads/gabiru_hud.png",
+    "headWin": "heads/gabiru_win.png",
+    "headLose": "heads/gabiru_lose.png",
+    "winQuotes": [
+      "Ué... eu ganhei? Peraí, contra quem eu tava lutando mesmo?",
+      "Quando o foco bate, ninguém segura! ...O que eu ia dizer mesmo?",
+      "Deixa eu anotar essa vitória antes que eu esqueça!"
+    ],
+    "visualStyle": {
+      "skinColor": "#E3A97E",
+      "hairColor": "#2C1C14",
+      "headPlaceholder": "classic",
+      "armType": "muscular",
+      "armColor": "#E3A97E",
+      "gloveColor": "#F97316",
+      "wristbandColor": "#0F766E",
+      "armScale": 1.08
+    },
+    "special": {
+      "name": "Soco Ritalina",
+      "effectType": "ritalina_focus_rush",
+      "color": "#06B6D4",
+      "damagePoints": 10
+    }
+  },
+  {
+    "id": "allz",
+    "name": "All-Z",
+    "tagline": "O Fotógrafo",
+    "nickname": "O Fotógrafo",
+    "styleTag": "O Fotógrafo / Nerd",
+    "secret": false,
+    "countryName": "A Pequena Aldeia",
+    "mapCoords": { "x": 0.66, "y": 0.75 },
+    "headNormal": "heads/allz_topdown.png",
+    "headHit": "heads/allz_hit.png",
+    "headSelect": "heads/allz_select.png",
+    "headHud": "heads/allz_hud.png",
+    "headWin": "heads/allz_win.png",
+    "headLose": "heads/allz_lose.png",
+    "winQuotes": [
+      "Diz X! Essa derrota ficou ótima no enquadramento!",
+      "Digno de cena pós-créditos!",
+      "Subi de nível e ainda tirei a foto do nocaute!"
+    ],
+    "visualStyle": {
+      "skinColor": "#F2C6A0",
+      "hairColor": "#302218",
+      "headPlaceholder": "classic",
+      "armType": "classic",
+      "armColor": "#F2C6A0",
+      "gloveColor": "#EAB308",
+      "wristbandColor": "#1E293B",
+      "armScale": 1.02
+    },
+    "special": {
+      "name": "Soco Fotográfico",
+      "effectType": "camera_flash_punch",
+      "color": "#FDE047",
+      "damagePoints": 10
+    }
+  },
+  {
     "id": "crab",
     "name": "Crab, o Guaiamu",
     "tagline": "SECRETO / Guaiamu Marinho",

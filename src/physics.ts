@@ -68,6 +68,8 @@ export type SpecialEffectType =
   | 'coin_shower'
   | 'drumstick_melody'
   | 'grau_blood_strike'
+  | 'ritalina_focus_rush'
+  | 'camera_flash_punch'
   | 'tidal_wave'
   | 'crab_stealth'
   | 'comeback_uppercut'
@@ -479,6 +481,80 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       name: 'Soco do Grau',
       effectType: 'grau_blood_strike',
       color: '#DC2626',
+      damagePoints: 10,
+    },
+  },
+  {
+    id: 'gabiru',
+    name: 'Gabiru',
+    tagline: 'O Esquecido',
+    nickname: 'O Esquecido',
+    styleTag: 'O Esquecido / TDAH Turbo',
+    secret: false,
+    countryName: 'A Pequena Aldeia',
+    mapCoords: { x: 0.64, y: 0.77 },
+    headNormal: 'heads/gabiru_topdown.png',
+    headHit: 'heads/gabiru_hit.png',
+    headSelect: 'heads/gabiru_select.png',
+    headHud: 'heads/gabiru_hud.png',
+    headWin: 'heads/gabiru_win.png',
+    headLose: 'heads/gabiru_lose.png',
+    winQuotes: [
+      'Ué... eu ganhei? Peraí, contra quem eu tava lutando mesmo?',
+      'Quando o foco bate, ninguém segura! ...O que eu ia dizer mesmo?',
+      'Deixa eu anotar essa vitória antes que eu esqueça!',
+    ],
+    visualStyle: {
+      skinColor: '#E3A97E',
+      hairColor: '#2C1C14',
+      headPlaceholder: 'classic',
+      armType: 'muscular',
+      armColor: '#E3A97E',
+      gloveColor: '#F97316',
+      wristbandColor: '#0F766E',
+      armScale: 1.08,
+    },
+    special: {
+      name: 'Soco Ritalina',
+      effectType: 'ritalina_focus_rush',
+      color: '#06B6D4',
+      damagePoints: 10,
+    },
+  },
+  {
+    id: 'allz',
+    name: 'All-Z',
+    tagline: 'O Fotógrafo',
+    nickname: 'O Fotógrafo',
+    styleTag: 'O Fotógrafo / Nerd',
+    secret: false,
+    countryName: 'A Pequena Aldeia',
+    mapCoords: { x: 0.66, y: 0.75 },
+    headNormal: 'heads/allz_topdown.png',
+    headHit: 'heads/allz_hit.png',
+    headSelect: 'heads/allz_select.png',
+    headHud: 'heads/allz_hud.png',
+    headWin: 'heads/allz_win.png',
+    headLose: 'heads/allz_lose.png',
+    winQuotes: [
+      'Diz X! Essa derrota ficou ótima no enquadramento!',
+      'Digno de cena pós-créditos!',
+      'Subi de nível e ainda tirei a foto do nocaute!',
+    ],
+    visualStyle: {
+      skinColor: '#F2C6A0',
+      hairColor: '#302218',
+      headPlaceholder: 'classic',
+      armType: 'classic',
+      armColor: '#F2C6A0',
+      gloveColor: '#EAB308',
+      wristbandColor: '#1E293B',
+      armScale: 1.02,
+    },
+    special: {
+      name: 'Soco Fotográfico',
+      effectType: 'camera_flash_punch',
+      color: '#FDE047',
       damagePoints: 10,
     },
   },
@@ -1279,6 +1355,56 @@ function spawnSpecialParticles(
     return;
   }
 
+  if (effectType === 'camera_flash_punch') {
+    // Partículas de estrelas brilhantes e reflexos de lente (All-Z - Soco Fotográfico)
+    const palette = ['#FFFFFF', '#FDE047', '#FEF08A', '#38BDF8'];
+    for (let i = 0; i < 20; i++) {
+      const spread = (Math.random() - 0.5) * Math.PI * 1.6;
+      const angle = (dirX > 0 ? 0 : Math.PI) + spread;
+      const speed = 130 + Math.random() * 230;
+      const isStar = i % 2 === 0;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10),
+        size: isStar ? 8.5 + Math.random() * 4 : 5 + Math.random() * 4,
+        color: palette[i % palette.length],
+        shape: isStar ? 'star' : 'dot',
+        elapsed: 0,
+        duration: 0.42 + Math.random() * 0.28,
+      });
+    }
+    return;
+  }
+
+  if (effectType === 'ritalina_focus_rush') {
+    // Explosão de estrelas e faíscas azul-ciano/brancas de hiperfoco (Gabiru - Soco Ritalina)
+    const palette = ['#06B6D4', '#67E8F9', '#FFFFFF', '#22D3EE'];
+    for (let i = 0; i < 20; i++) {
+      const spread = (Math.random() - 0.5) * Math.PI * 1.35;
+      const angle = (dirX > 0 ? 0 : Math.PI) + spread;
+      const speed = 150 + Math.random() * 240;
+      const isStar = i % 3 === 0;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 10),
+        size: isStar ? 8 + Math.random() * 3.5 : 4.5 + Math.random() * 3.5,
+        color: palette[i % palette.length],
+        shape: isStar ? 'star' : 'dot',
+        elapsed: 0,
+        duration: 0.4 + Math.random() * 0.25,
+      });
+    }
+    return;
+  }
+
   if (effectType === 'grau_blood_strike') {
     // Respingos carmesim/plasma estilizados + estrelas de impacto (Xiney - Soco do Grau)
     const palette = ['#DC2626', '#991B1B', '#7F1D1D', '#EF4444', '#FFD700'];
@@ -1704,8 +1830,12 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       attacker.score = Math.min(KO_SCORE, attacker.score + points);
       attacker.specialHits += 1;
 
-      defender.stunTimer = FIGHTER_CONSTANTS.specialStunDuration;
-      defender.hitFlashTimer = 0.34;
+      // Breve stun extra ("ofuscado pelo flash") no Soco Fotográfico do All-Z
+      defender.stunTimer =
+        special.effectType === 'camera_flash_punch'
+          ? FIGHTER_CONSTANTS.specialStunDuration + 0.22
+          : FIGHTER_CONSTANTS.specialStunDuration;
+      defender.hitFlashTimer = special.effectType === 'camera_flash_punch' ? 0.45 : 0.34;
       defender.punch.active = false;
       cancelSpecial(defender, state);
 
@@ -1715,7 +1845,9 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         special.effectType === 'gavel_slam' ||
         special.effectType === 'comeback_uppercut' ||
         special.effectType === 'crimson_vortex' ||
-        special.effectType === 'grau_blood_strike'
+        special.effectType === 'grau_blood_strike' ||
+        special.effectType === 'ritalina_focus_rush' ||
+        special.effectType === 'camera_flash_punch'
           ? FIGHTER_CONSTANTS.roarHeavyKnockbackSpeed
           : FIGHTER_CONSTANTS.specialKnockbackSpeed;
       defender.knockbackVx = attacker.facing * knockSpeed;
@@ -1736,7 +1868,8 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
           ? 0.44
           : special.effectType === 'roar_heavy' ||
               special.effectType === 'crimson_vortex' ||
-              special.effectType === 'grau_blood_strike'
+              special.effectType === 'grau_blood_strike' ||
+              special.effectType === 'ritalina_focus_rush'
             ? 0.36
             : 0.28;
       state.shakeIntensity =
@@ -1744,7 +1877,8 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
           ? 19
           : special.effectType === 'roar_heavy' ||
               special.effectType === 'crimson_vortex' ||
-              special.effectType === 'grau_blood_strike'
+              special.effectType === 'grau_blood_strike' ||
+              special.effectType === 'ritalina_focus_rush'
             ? 14
             : 11;
 
@@ -1769,7 +1903,9 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
             : special.effectType === 'roar_heavy' ||
                 special.effectType === 'comeback_uppercut' ||
                 special.effectType === 'crimson_vortex' ||
-                special.effectType === 'grau_blood_strike'
+                special.effectType === 'grau_blood_strike' ||
+                special.effectType === 'ritalina_focus_rush' ||
+                special.effectType === 'camera_flash_punch'
               ? 46
               : 38,
         elapsed: 0,
@@ -2113,6 +2249,66 @@ function stepFighter(
           glyph: isStick ? undefined : glyphs[i % glyphs.length],
           elapsed: 0,
           duration: 0.52 + Math.random() * 0.2,
+          specialOwnerId: fighter.id,
+        });
+      }
+    }
+
+    // All-Z ("camera_flash_punch"): dispara rajada de brilhos/lentes ao acionar o flash em 0.15s
+    if (
+      fighter.specialActive &&
+      fighter.stunTimer <= 0 &&
+      !fighter.specialRetreatDone &&
+      fighter.profile.special?.effectType === 'camera_flash_punch' &&
+      fighter.punch.elapsed >= 0.15
+    ) {
+      fighter.specialRetreatDone = true;
+      const geom = getFighterGeometry(fighter);
+      const g = fighter.punch.arm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
+      for (let i = 0; i < 10; i++) {
+        const angle = (fighter.facing > 0 ? 0 : Math.PI) + ((i / 9) - 0.5) * 1.1;
+        const speed = 170 + Math.random() * 140;
+        state.particles.push({
+          x: g.x,
+          y: g.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          rotation: Math.random() * Math.PI * 2,
+          spin: 11,
+          size: i % 2 === 0 ? 8 : 4.5,
+          color: i % 3 === 0 ? '#FFFFFF' : '#FDE047',
+          shape: i % 2 === 0 ? 'star' : 'dot',
+          elapsed: 0,
+          duration: 0.34 + Math.random() * 0.16,
+          specialOwnerId: fighter.id,
+        });
+      }
+    }
+
+    // Gabiru ("ritalina_focus_rush"): após ~0.15s de distração ("?"), acende o HIPERFOCO e dispara investida veloz!
+    if (
+      fighter.specialActive &&
+      fighter.stunTimer <= 0 &&
+      !fighter.specialRetreatDone &&
+      fighter.profile.special?.effectType === 'ritalina_focus_rush' &&
+      fighter.punch.elapsed >= 0.15
+    ) {
+      fighter.specialRetreatDone = true;
+      fighter.dashVelocity = fighter.facing * 520;
+      fighter.knockbackVx = fighter.dashVelocity;
+      for (let i = 0; i < 10; i++) {
+        state.particles.push({
+          x: fighter.x - fighter.facing * (8 + Math.random() * 14),
+          y: fighter.y + (Math.random() - 0.5) * 40,
+          vx: -fighter.facing * (120 + Math.random() * 160),
+          vy: (Math.random() - 0.5) * 60,
+          rotation: Math.random() * Math.PI * 2,
+          spin: 12,
+          size: i % 2 === 0 ? 7 : 4.5,
+          color: i % 3 === 0 ? '#FFFFFF' : '#06B6D4',
+          shape: i % 2 === 0 ? 'star' : 'dot',
+          elapsed: 0,
+          duration: 0.32 + Math.random() * 0.16,
           specialOwnerId: fighter.id,
         });
       }
