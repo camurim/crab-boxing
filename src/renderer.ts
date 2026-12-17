@@ -8,6 +8,7 @@ import {
   RING,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  getActiveSpecialConfig,
   getFighterGeometry,
   getPunchExtension,
   type ArmGeometry,
@@ -1266,15 +1267,15 @@ function drawSpecialAuraEffect(
   ) {
     return;
   }
-  const spec = fighter.profile.special;
-  const color = spec?.color || '#ffd166';
+  const spec = getActiveSpecialConfig(fighter);
+  const color = spec.color || '#ffd166';
   const ext = getPunchExtension(fighter.punch);
   const f = fighter.facing;
   const now = performance.now();
 
   ctx.save();
 
-  switch (spec?.effectType) {
+  switch (spec.effectType) {
     case 'roar_heavy': {
       // Teté: aura vermelha pulsante + ondas de choque concêntricas no chão do ringue
       for (let i = 0; i < 3; i++) {
@@ -1405,6 +1406,93 @@ function drawSpecialAuraEffect(
           rayLen,
           28
         );
+      }
+      break;
+    }
+
+    case 'tidal_wave': {
+      // Crab ("Soco Chama Maré"): garra erguida + onda gigante azul-turquesa com espuma branca atravessando o ringue
+      const prog = Math.min(1, fighter.punch.elapsed / Math.max(0.01, fighter.punch.duration));
+      const waveProg = Math.min(1, Math.max(0, (prog - 0.18) / 0.72));
+      const waveX = fighter.x + f * (54 + waveProg * 360);
+      const waveH = 112 + Math.sin(now * 0.025) * 8;
+
+      // Brilho aquático na garra erguida do Crab
+      ctx.beginPath();
+      ctx.arc(glovePos.x, glovePos.y, 18 + ext * 10, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0, 180, 216, 0.45)';
+      ctx.fill();
+
+      if (prog >= 0.16) {
+        // Corpo da onda azul-turquesa com gradiente de profundidade
+        const tailLen = 96;
+        const wGrad = ctx.createLinearGradient(waveX - f * tailLen, fighter.y, waveX + f * 24, fighter.y);
+        wGrad.addColorStop(0, 'rgba(0, 119, 182, 0)');
+        wGrad.addColorStop(0.45, 'rgba(0, 180, 216, 0.78)');
+        wGrad.addColorStop(0.85, 'rgba(144, 224, 239, 0.92)');
+        wGrad.addColorStop(1, '#ffffff');
+
+        ctx.fillStyle = wGrad;
+        ctx.beginPath();
+        ctx.ellipse(waveX - f * 26, fighter.y, tailLen * 0.65, waveH * 0.54, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crista de espuma branca curvada na frente da onda
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(
+          waveX - f * 12,
+          fighter.y,
+          waveH * 0.48,
+          f > 0 ? -Math.PI * 0.44 : Math.PI * 0.56,
+          f > 0 ? Math.PI * 0.44 : Math.PI * 1.44
+        );
+        ctx.stroke();
+
+        // Espuma secundária turquesa brilhante
+        ctx.strokeStyle = '#90E0EF';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(
+          waveX - f * 26,
+          fighter.y,
+          waveH * 0.42,
+          f > 0 ? -Math.PI * 0.38 : Math.PI * 0.62,
+          f > 0 ? Math.PI * 0.38 : Math.PI * 1.38
+        );
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'crab_stealth': {
+      // Crab ("Soco Andando de Lado"): contorno ciano piscante durante furtividade + corte coral na reaparição
+      const prog = Math.min(1, fighter.punch.elapsed / Math.max(0.01, fighter.punch.duration));
+      if (fighter.stealthAlpha < 0.85) {
+        const blink = 0.45 + Math.sin(now * 0.04) * 0.35;
+        ctx.strokeStyle = `rgba(42, 157, 143, ${blink + 0.2})`;
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (prog >= 0.7) {
+        // Flash de corte da garra ao reaparecer!
+        ctx.strokeStyle = '#FF6B35';
+        ctx.lineWidth = 6;
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.arc(
+          glovePos.x + f * 10,
+          glovePos.y,
+          28,
+          f > 0 ? -Math.PI * 0.45 : Math.PI * 0.55,
+          f > 0 ? Math.PI * 0.45 : Math.PI * 1.45
+        );
+        ctx.stroke();
       }
       break;
     }
@@ -1699,9 +1787,12 @@ function drawFighter(
 ): void {
   const geom = getFighterGeometry(fighter);
   const armSprite = assets.getArmSprite(fighter.profile.id);
-  const effectType = fighter.profile.special?.effectType;
+  const activeSpec = getActiveSpecialConfig(fighter);
+  const effectType = activeSpec.effectType;
 
   ctx.save();
+  const stealthAlpha = Math.max(0.15, Math.min(1, fighter.stealthAlpha ?? 1));
+  ctx.globalAlpha = stealthAlpha;
 
   ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
   ctx.beginPath();
@@ -2514,6 +2605,8 @@ function createPreviewFighter(
     specialMeter: 0,
     isSpecialReady: false,
     specialActive: false,
+    activeSpecialVariant: 0,
+    stealthAlpha: 1.0,
     specialTimer: 0,
     specialPhase: 'none',
     specialHitboxActive: false,
@@ -2641,12 +2734,20 @@ function drawPreviewPanel(
   ctx.fillStyle = '#ffd166';
   ctx.fillText(tagline, x + w / 2, tagY + 10);
 
-  // Destaque do Golpe Especial do personagem
+  // Destaque do Golpe Especial do personagem (com suporte a 2 especiais para o Crab!)
   const specialName = profile.special?.name || 'Super Soco Arcade';
   const specialColor = profile.special?.color || '#ffd166';
-  ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = specialColor;
-  ctx.fillText(`⚡ Especial: ${specialName}`, x + w / 2, y + 190);
+  if (profile.secondarySpecial) {
+    ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = specialColor;
+    ctx.fillText(`⚡ Esp. 1: ${specialName}`, x + w / 2, y + 183);
+    ctx.fillStyle = profile.secondarySpecial.color || '#2A9D8F';
+    ctx.fillText(`🦀 Esp. 2 (Trás+Esp.): ${profile.secondarySpecial.name}`, x + w / 2, y + 196);
+  } else {
+    ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = specialColor;
+    ctx.fillText(`⚡ Especial: ${specialName}`, x + w / 2, y + 190);
+  }
 
   // 3. Miniatura animada abaixo do retrato mostrando headNormal + braços customizados
   const arenaX = x + 20;

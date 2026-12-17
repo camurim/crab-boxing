@@ -462,6 +462,26 @@ export class ArcadeAudio {
         this.filteredNoise(ctx, now + 0.04, 0.22, 'highpass', 1100, 1.0, 0.16);
         break;
       }
+      case 'tidal_wave': {
+        // Som de onda do mar quebrando + splash impactante (Crab - Soco Chama Maré)
+        this.filteredNoise(ctx, now, 0.58, 'bandpass', 520, 0.7, 0.26);
+        this.filteredNoise(ctx, now + 0.14, 0.45, 'highpass', 1450, 0.8, 0.2);
+        this.tone(ctx, now, 130, 58, 0.42, 'sine', 0.22);
+        this.tone(ctx, now + 0.18, 420, 960, 0.18, 'sine', 0.1);
+        break;
+      }
+      case 'crab_stealth': {
+        // Passinhos rápidos de caranguejo ("click-clack-click-clack") + estalo grave de pinça
+        for (let i = 0; i < 6; i++) {
+          const t = now + i * 0.055;
+          const freq = i % 2 === 0 ? 1180 : 1520;
+          this.tone(ctx, t, freq, freq * 0.72, 0.032, 'square', 0.09);
+        }
+        // Estalo pesado da pinça na reaparição
+        this.filteredNoise(ctx, now + 0.38, 0.075, 'bandpass', 1100, 1.4, 0.26);
+        this.tone(ctx, now + 0.38, 220, 68, 0.16, 'triangle', 0.24);
+        break;
+      }
       case 'drumstick_melody': {
         // Virada rápida de bateria (tum-tá-tum-tá-tssss!) + acorde musical ascendente
         // Tum 1 (tom médio)

@@ -703,6 +703,8 @@ export interface Fighter {
   specialMeter: number; // 0..100
   isSpecialReady: boolean;
   specialActive: boolean;
+  activeSpecialVariant: 0 | 1 | 2;
+  stealthAlpha: number;
   specialTimer: number;
   specialPhase: SpecialPhase;
   specialHitboxActive: boolean;
@@ -797,8 +799,10 @@ export type CombatEvent =
 
 export interface SpecialVisualState {
   attackerId: 1 | 2;
+  variant: 1 | 2;
   effectType: SpecialEffectType;
   color: string;
+  stealthAlpha: number;
   originX: number;
   originY: number;
   tipX: number;
@@ -864,6 +868,8 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     specialMeter: 0,
     isSpecialReady: false,
     specialActive: false,
+    activeSpecialVariant: 0,
+    stealthAlpha: 1.0,
     specialTimer: 0,
     specialPhase: 'none',
     specialHitboxActive: false,
@@ -1188,6 +1194,51 @@ function spawnSpecialParticles(
   effectType: SpecialEffectType,
   color: string
 ): void {
+  if (effectType === 'tidal_wave') {
+    // Explosão de gotas d'água turquesa e bolhas espumantes (Crab - Soco Chama Maré)
+    const waterColors = ['#00B4D8', '#90E0EF', '#ffffff', '#0077B6'];
+    for (let i = 0; i < 22; i++) {
+      const angle = (Math.random() - 0.5) * Math.PI * 1.3 + (dirX > 0 ? 0 : Math.PI);
+      const speed = 130 + Math.random() * 240;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 18,
+        y: y + (Math.random() - 0.5) * 34,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 10,
+        size: i % 3 === 0 ? 7.5 : 4.5 + Math.random() * 3,
+        color: waterColors[i % waterColors.length],
+        shape: i % 3 === 0 ? 'dust' : 'dot',
+        elapsed: 0,
+        duration: 0.45 + Math.random() * 0.25,
+      });
+    }
+    return;
+  }
+
+  if (effectType === 'crab_stealth') {
+    // Espuma ciano e faíscas da garra furtiva (Crab - Soco Andando de Lado)
+    for (let i = 0; i < 16; i++) {
+      const angle = (Math.random() - 0.5) * Math.PI * 1.4 + (dirX > 0 ? 0 : Math.PI);
+      const speed = 110 + Math.random() * 195;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 12,
+        size: i % 2 === 0 ? 7 : 4.5,
+        color: i % 3 === 0 ? '#FF6B35' : i % 2 === 0 ? '#2A9D8F' : '#90E0EF',
+        shape: i % 2 === 0 ? 'star' : 'dot',
+        elapsed: 0,
+        duration: 0.4 + Math.random() * 0.22,
+      });
+    }
+    return;
+  }
+
   if (effectType === 'drumstick_melody') {
     // Rajada em leque de notas musicais coloridas (♪ ♫ ♩ ♬) e baquetas giratórias (Denilson - Soco das Baquetas)
     const glyphs = ['♪', '♫', '♩', '♬'];
@@ -1318,6 +1369,13 @@ function addSpecialMeter(fighter: Fighter, amount: number, state: GameState): vo
  * Deve ser chamada sempre que o especial terminar, for interrompido por dano/stun,
  * ao fim do round (KO / Time Over) ou ao reiniciar a partida.
  */
+export function getActiveSpecialConfig(fighter: Fighter): SpecialConfig {
+  if (fighter.activeSpecialVariant === 2 && fighter.profile.secondarySpecial) {
+    return fighter.profile.secondarySpecial;
+  }
+  return fighter.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+}
+
 export function cancelSpecial(fighter: Fighter, state?: GameState): void {
   const wasSpecial =
     fighter.specialActive ||
@@ -1327,6 +1385,8 @@ export function cancelSpecial(fighter: Fighter, state?: GameState): void {
     fighter.specialHitboxActive;
 
   fighter.specialActive = false;
+  fighter.activeSpecialVariant = 0;
+  fighter.stealthAlpha = 1.0;
   fighter.specialTimer = 0;
   fighter.specialPhase = 'none';
   fighter.specialHitboxActive = false;
@@ -1367,21 +1427,42 @@ export function cancelSpecial(fighter: Fighter, state?: GameState): void {
   }
 }
 
-function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): void {
+function startSpecial(
+  attacker: Fighter,
+  defender: Fighter,
+  state: GameState,
+  input?: FighterInput
+): void {
   // Trava global: impede dois especiais simultâneos
   if (state.activeSpecialPlayerId !== 0 || !attacker.isSpecialReady) {
     return;
   }
 
-  const special = attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+  // Seleção de Especial Secundário (Crab: segurando para TRÁS ou diagonal + Especial)
+  const holdingBack = Boolean(input && input.moveX * attacker.facing < 0);
+  const holdingDiagonal = Boolean(input && input.moveX !== 0 && input.moveY !== 0);
+  const useSecondary = Boolean(attacker.profile.secondarySpecial && (holdingBack || holdingDiagonal));
+  const special = useSecondary
+    ? (attacker.profile.secondarySpecial as SpecialConfig)
+    : (attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG);
+
   const dy = defender.y - attacker.y;
   const chosenArm: ArmSide = Math.abs(dy) > 6 ? (dy < 0 ? 'top' : 'bottom') : attacker.nextArm;
   attacker.nextArm = chosenArm === 'top' ? 'bottom' : 'top';
 
+  const specialDuration =
+    special.effectType === 'tidal_wave'
+      ? 0.72
+      : special.effectType === 'crab_stealth'
+        ? 0.68
+        : FIGHTER_CONSTANTS.specialPunchDuration;
+
   attacker.specialMeter = 0;
   attacker.isSpecialReady = false;
   attacker.specialActive = true;
-  attacker.specialTimer = FIGHTER_CONSTANTS.specialPunchDuration;
+  attacker.activeSpecialVariant = useSecondary ? 2 : 1;
+  attacker.stealthAlpha = 1.0;
+  attacker.specialTimer = specialDuration;
   attacker.specialPhase = 'windup';
   attacker.specialHitboxActive = false;
   attacker.specialRetreatDone = false;
@@ -1402,7 +1483,12 @@ function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): v
   state.specialBannerTimer = 1.15;
 
   // Impulso inicial agressivo na direção do oponente (aplicado logo após o hit-stop)
-  const dashVel = attacker.facing * (special.effectType === 'dash_retreat' ? 420 : 195);
+  const dashVel =
+    special.effectType === 'tidal_wave'
+      ? attacker.facing * 85
+      : special.effectType === 'crab_stealth'
+        ? attacker.facing * 260
+        : attacker.facing * (special.effectType === 'dash_retreat' ? 420 : 195);
   attacker.dashVelocity = dashVel;
   attacker.knockbackVx = dashVel;
   attacker.knockbackVy = Math.max(-130, Math.min(130, dy * 1.6));
@@ -1412,7 +1498,7 @@ function startSpecial(attacker: Fighter, defender: Fighter, state: GameState): v
     arm: chosenArm,
     kind: 'special',
     elapsed: 0,
-    duration: FIGHTER_CONSTANTS.specialPunchDuration,
+    duration: specialDuration,
     hitResolved: false,
     wasBlocked: false,
   };
@@ -1473,11 +1559,26 @@ function startPunch(attacker: Fighter, defender: Fighter, state: GameState): voi
 }
 
 function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState): void {
-  if (!isPunchActiveHitWindow(attacker.punch)) {
+  const isSpecial = attacker.punch.kind === 'special';
+  const activeSpec = isSpecial ? getActiveSpecialConfig(attacker) : null;
+  const specFrac =
+    isSpecial && attacker.punch.duration > 0
+      ? attacker.punch.elapsed / attacker.punch.duration
+      : 0;
+
+  // Janela de impacto especial customizada para tidal_wave (projétil contínuo) e crab_stealth (reaparição)
+  if (isSpecial && activeSpec?.effectType === 'tidal_wave') {
+    if (!attacker.punch.active || attacker.punch.hitResolved || specFrac < 0.22 || specFrac > 0.92) {
+      return;
+    }
+  } else if (isSpecial && activeSpec?.effectType === 'crab_stealth') {
+    if (!attacker.punch.active || attacker.punch.hitResolved || specFrac < 0.7 || specFrac > 0.95) {
+      return;
+    }
+  } else if (!isPunchActiveHitWindow(attacker.punch)) {
     return;
   }
 
-  const isSpecial = attacker.punch.kind === 'special';
   const atkGeom = getFighterGeometry(attacker);
   const defGeom = getFighterGeometry(defender);
   const atkGlove =
@@ -1485,16 +1586,39 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
   const gloveRadius = FIGHTER_CONSTANTS.gloveRadius * (isSpecial ? 1.45 : 1);
   const noseRadius = FIGHTER_CONSTANTS.noseHitboxRadius * (isSpecial ? 1.4 : 1);
 
-  // 1. Verifica se a luva do atacante (ou rajada de notas/baquetas do Denilson) acertou a hitbox do NARIZ do oponente
-  const isDrumstickSpecial =
-    isSpecial && attacker.profile.special?.effectType === 'drumstick_melody';
-  const noteBurstCenter: Vec2 = {
-    x: atkGlove.x + attacker.facing * 34,
-    y: atkGlove.y,
-  };
-  const hitsNose =
-    circlesOverlap(atkGlove, gloveRadius, defGeom.nose, noseRadius) ||
-    (isDrumstickSpecial && circlesOverlap(noteBurstCenter, gloveRadius * 1.35, defGeom.nose, noseRadius));
+  // 1. Verifica se a luva do atacante (ou projétil/rajada do especial) acertou o oponente
+  const isDrumstickSpecial = isSpecial && activeSpec?.effectType === 'drumstick_melody';
+  const isTidalWave = isSpecial && activeSpec?.effectType === 'tidal_wave';
+  const isCrabStealth = isSpecial && activeSpec?.effectType === 'crab_stealth';
+
+  let hitsNose = circlesOverlap(atkGlove, gloveRadius, defGeom.nose, noseRadius);
+
+  if (isDrumstickSpecial) {
+    const noteBurstCenter: Vec2 = { x: atkGlove.x + attacker.facing * 34, y: atkGlove.y };
+    hitsNose = hitsNose || circlesOverlap(noteBurstCenter, gloveRadius * 1.35, defGeom.nose, noseRadius);
+  } else if (isTidalWave) {
+    // Onda gigante azul-turquesa atravessando quase todo o ringue (~380px)
+    const waveProg = Math.min(1, Math.max(0, (specFrac - 0.2) / 0.72));
+    const waveX = attacker.x + attacker.facing * (54 + waveProg * 360);
+    const waveDx = Math.abs(defGeom.head.x - waveX);
+    const waveDy = Math.abs(defGeom.head.y - attacker.y);
+    hitsNose = hitsNose || (waveDx <= 46 && waveDy <= 64);
+  } else if (isCrabStealth) {
+    // Soco-garra de longo alcance ao reaparecer da furtividade (contorna a guarda frontal)
+    const clawCenter: Vec2 = {
+      x: attacker.x + attacker.facing * 96,
+      y: attacker.y,
+    };
+    hitsNose =
+      hitsNose ||
+      circlesOverlap(clawCenter, 42, defGeom.nose, noseRadius * 1.3) ||
+      circlesOverlap(clawCenter, 38, defGeom.head, 28);
+  }
+
+  // Durante a fase furtiva pura do Crab (stealthAlpha < 0.5), ataques normais passam no vazio
+  if (!isSpecial && defender.stealthAlpha < 0.5) {
+    return;
+  }
 
   // Golpe Especial tem prioridade de hitbox sobre socos normais / guarda
   const defGloves = [defGeom.topArm.glove, defGeom.bottomArm.glove];
@@ -1510,7 +1634,7 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
     attacker.punch.hitResolved = true;
 
     if (isSpecial) {
-      const special = attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+      const special = getActiveSpecialConfig(attacker);
       const points = Math.max(1, Math.round(special.damagePoints));
       attacker.score = Math.min(KO_SCORE, attacker.score + points);
       attacker.specialHits += 1;
@@ -1522,6 +1646,7 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
 
       const knockSpeed =
         special.effectType === 'roar_heavy' ||
+        special.effectType === 'tidal_wave' ||
         special.effectType === 'gavel_slam' ||
         special.effectType === 'comeback_uppercut' ||
         special.effectType === 'crimson_vortex'
@@ -1823,8 +1948,66 @@ function stepFighter(
     if (fighter.specialActive) {
       fighter.specialTimer = Math.max(0, fighter.punch.duration - fighter.punch.elapsed);
       const frac = fighter.punch.elapsed / Math.max(0.001, fighter.punch.duration);
-      fighter.specialPhase = frac < 0.2 ? 'windup' : frac <= 0.72 ? 'active' : 'recovery';
+      fighter.specialPhase = frac < 0.2 ? 'windup' : frac <= 0.78 ? 'active' : 'recovery';
       fighter.specialHitboxActive = isPunchActiveHitWindow(fighter.punch);
+
+      const activeSpec = getActiveSpecialConfig(fighter);
+      if (activeSpec.effectType === 'crab_stealth' && fighter.stunTimer <= 0) {
+        if (frac >= 0.2 && frac < 0.72) {
+          // Fase furtiva (~0.36–0.45s): semi-transparente deslizando em zigue-zague lateral e fechando no nariz do rival
+          fighter.stealthAlpha = 0.35;
+          const dxToOpp = opponent.x - fighter.x;
+          const dyToOpp = opponent.y - fighter.y;
+          const settle = 1 - Math.max(0, (frac - 0.52) / 0.2);
+          const zigzagY = Math.sin(frac * Math.PI * 6) * 260 * settle;
+          if (Math.abs(dxToOpp) > 84) {
+            fighter.x += Math.sign(dxToOpp || fighter.facing) * 260 * dt;
+          }
+          fighter.y += (zigzagY + Math.max(-220, Math.min(220, dyToOpp * 4.2))) * dt;
+          if (Math.random() < 0.45) {
+            state.particles.push({
+              x: fighter.x + (Math.random() - 0.5) * 24,
+              y: fighter.y + (Math.random() - 0.5) * 24,
+              vx: -fighter.facing * (35 + Math.random() * 45),
+              vy: (Math.random() - 0.5) * 40,
+              rotation: 0,
+              spin: 3,
+              size: 4 + Math.random() * 3.5,
+              color: Math.random() < 0.5 ? '#90E0EF' : '#cbd5e1',
+              shape: 'dust',
+              elapsed: 0,
+              duration: 0.26,
+              specialOwnerId: fighter.id,
+            });
+          }
+        } else {
+          // Preparação (vulnerável a Counter Hit) ou Reaparição para o soco-garra!
+          fighter.stealthAlpha = 1.0;
+        }
+      } else {
+        fighter.stealthAlpha = 1.0;
+      }
+
+      if (activeSpec.effectType === 'tidal_wave' && fighter.stunTimer <= 0 && frac >= 0.2 && frac <= 0.9) {
+        const waveProg = Math.min(1, Math.max(0, (frac - 0.2) / 0.7));
+        const waveX = fighter.x + fighter.facing * (54 + waveProg * 360);
+        if (Math.random() < 0.65) {
+          state.particles.push({
+            x: waveX + (Math.random() - 0.5) * 22,
+            y: fighter.y + (Math.random() - 0.5) * 86,
+            vx: fighter.facing * (60 + Math.random() * 90),
+            vy: (Math.random() - 0.5) * 65,
+            rotation: Math.random() * Math.PI,
+            spin: 5,
+            size: 4.5 + Math.random() * 4,
+            color: Math.random() < 0.45 ? '#ffffff' : '#90E0EF',
+            shape: Math.random() < 0.5 ? 'dust' : 'dot',
+            elapsed: 0,
+            duration: 0.32,
+            specialOwnerId: fighter.id,
+          });
+        }
+      }
     }
 
     // Denilson ("drumstick_melody"): sequência rápida de 2 golpes alternados (virada de bateria com 2 baquetas)
@@ -2002,7 +2185,7 @@ function stepFighter(
       state.activeSpecialPlayerId === 0 &&
       !fighter.specialActive
     ) {
-      startSpecial(fighter, opponent, state);
+      startSpecial(fighter, opponent, state, input);
     } else if (input.punchPressed && !fighter.punch.active && fighter.punchCooldownTimer <= 0) {
       startPunch(fighter, opponent, state);
     }
@@ -2135,22 +2318,35 @@ export function stepGame(
     const activeArm =
       activeSpecialFighter.punch.arm === 'top' ? geom.topArm : geom.bottomArm;
     const ext = getPunchExtension(activeSpecialFighter.punch);
-    const spec = activeSpecialFighter.profile.special ?? DEFAULT_SPECIAL_CONFIG;
+    const spec = getActiveSpecialConfig(activeSpecialFighter);
+    const prog = Math.min(
+      1,
+      activeSpecialFighter.punch.elapsed / Math.max(0.01, activeSpecialFighter.punch.duration)
+    );
+    const waveProg = Math.min(1, Math.max(0, (prog - 0.2) / 0.7));
     const extraReach =
-      spec.effectType === 'fireball' ? 42 * ext : spec.effectType === 'holy_beam' ? 82 * ext : 0;
+      spec.effectType === 'tidal_wave'
+        ? 54 + waveProg * 360
+        : spec.effectType === 'fireball'
+          ? 42 * ext
+          : spec.effectType === 'holy_beam'
+            ? 82 * ext
+            : 0;
 
     state.specialEffect = {
       attackerId: activeSpecialFighter.id,
+      variant: activeSpecialFighter.activeSpecialVariant === 2 ? 2 : 1,
       effectType: spec.effectType,
       color: spec.color,
+      stealthAlpha: activeSpecialFighter.stealthAlpha,
       originX: activeArm.shoulder.x,
       originY: activeArm.shoulder.y,
-      tipX: activeArm.glove.x + activeSpecialFighter.facing * extraReach,
-      tipY: activeArm.glove.y,
-      progress: Math.min(
-        1,
-        activeSpecialFighter.punch.elapsed / Math.max(0.01, activeSpecialFighter.punch.duration)
-      ),
+      tipX:
+        spec.effectType === 'tidal_wave'
+          ? activeSpecialFighter.x + activeSpecialFighter.facing * extraReach
+          : activeArm.glove.x + activeSpecialFighter.facing * extraReach,
+      tipY: spec.effectType === 'tidal_wave' ? activeSpecialFighter.y : activeArm.glove.y,
+      progress: prog,
     };
   } else {
     state.specialEffect = null;

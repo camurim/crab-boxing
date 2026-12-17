@@ -18,6 +18,7 @@ export const DEFAULT_CHANGELOG: ChangelogData = {
       date: '2026-12',
       title: 'Counter Hit, Tela Pós-Luta SF2 & Modo História',
       highlights: [
+        'Segredo Arcade na Tela de Seleção: há rumores de que o clássico Konami Code libera um desafiante marinho secreto com dois Golpes Especiais exclusivos!',
         'Novo lutador: Denilson (Peso Pesado / Baterista de Holly Land) com o especial Soco das Baquetas + Modo História fixado em 6 lutas regulares sorteadas por campanha!',
         'QR Code & Deep Link (crabboxing://join) no Multiplayer LAN: gere o QR na sala Host e escaneie pelo app Android ou câmera nativa para entrar sem digitar IP!',
         'Suporte Mobile/Android & APK nativo (Capacitor): modo paisagem (sensorLandscape) em tela cheia, controles virtuais multi-touch e conexão LAN Wi-Fi!',
