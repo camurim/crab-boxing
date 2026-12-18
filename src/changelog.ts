@@ -18,6 +18,7 @@ export const DEFAULT_CHANGELOG: ChangelogData = {
       date: '2026-12',
       title: 'Counter Hit, Tela Pós-Luta SF2 & Modo História',
       highlights: [
+        'Novo segredo retrô na Tela de Seleção: dizem que um backdoor escondido no canto da tela (homenagem a 1995/1980) destrava um lutador clássico monocromático com Portal Temporal e dois Especiais exclusivos!',
         'Novo lutador jogável: Cadu (O Palhaço), direto de Funland no Mapa-Múndi, com o especial Soco 67 (farmando aura + golpe em zigue-zague com confete e buzina de palhaço) e rivalidade secreta contra o Bigode!',
         'Novo lutador jogável: All-Z (O Fotógrafo), de A Pequena Aldeia no Mapa-Múndi, com o especial Soco Fotográfico (enquadramento de câmera [REC], flash ofuscante e clique de obturador)!',
         'Novo lutador jogável: Gabiru (O Esquecido), de A Pequena Aldeia no Mapa-Múndi, com o especial Soco Ritalina (balõezinhos "?" seguidos de investida veloz em hiperfoco)!',

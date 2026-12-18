@@ -238,6 +238,7 @@ def build_document() -> None:
         for f in fighters
         if not f.get("secret", False)
         and not f.get("konamiUnlock", False)
+        and not f.get("piBackdoorUnlock", False)
         and f.get("id") != "sparring"
     ]
 

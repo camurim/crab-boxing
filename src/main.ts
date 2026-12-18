@@ -53,6 +53,7 @@ import {
   MAIN_MENU_CHANGELOG_BTN,
   PAUSE_MENU_BUTTONS,
   SELECT_CAROUSEL_LAYOUT,
+  SELECT_PI_BACKDOOR_RECT,
   TOURNAMENT_CAROUSEL_LAYOUT,
   computeCarouselTargetForIndex,
   getCarouselMaxScroll,
@@ -265,7 +266,7 @@ const IS_DEV_DEBUG =
     new URLSearchParams(window.location.search).get('debug') !== '0');
 const TOURNAMENT_SUBMODES: readonly TournamentMode[] = ['local', 'lan_host', 'lan_client'];
 
-const VALID_ARM_TYPES = new Set(['sleeve', 'muscular', 'hairy', 'classic']);
+const VALID_ARM_TYPES = new Set(['sleeve', 'muscular', 'hairy', 'classic', 'classic_monochrome']);
 const VALID_HEAD_PLACEHOLDERS = new Set(['mustache', 'headband', 'wild_beard', 'classic']);
 
 function isOptionalString(val: unknown): boolean {
@@ -299,6 +300,7 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     isOptionalString(obj.nemesisId) &&
     isOptionalStringArray(obj.nemesisWinQuotes) &&
     isOptionalBoolean(obj.konamiUnlock) &&
+    isOptionalBoolean(obj.piBackdoorUnlock) &&
     isOptionalBoolean(obj.unlockable) &&
     isOptionalString(obj.countryName) &&
     isOptionalMapCoords(obj.mapCoords) &&
@@ -334,12 +336,16 @@ async function loadFightersRoster(): Promise<FighterProfile[]> {
     }
     const data: unknown = await response.json();
     if (Array.isArray(data)) {
-      const valid = data.filter(isValidFighterProfile).map((f) => ({
-        ...f,
-        special: f.special ?? DEFAULT_SPECIAL_CONFIG,
-        winQuotes:
-          f.winQuotes && f.winQuotes.length > 0 ? f.winQuotes : [...DEFAULT_WIN_QUOTES],
-      }));
+      const valid = data.filter(isValidFighterProfile).map((f) => {
+        const raw = f as FighterProfile & { special2?: FighterProfile['secondarySpecial'] };
+        return {
+          ...f,
+          special: f.special ?? DEFAULT_SPECIAL_CONFIG,
+          secondarySpecial: f.secondarySpecial ?? raw.special2,
+          winQuotes:
+            f.winQuotes && f.winQuotes.length > 0 ? f.winQuotes : [...DEFAULT_WIN_QUOTES],
+        };
+      });
       if (valid.length >= 2) {
         return valid;
       }
@@ -578,15 +584,23 @@ function bootstrap(): void {
   syncGamepadBadge();
 
   const CRAB_UNLOCK_STORAGE_KEY = 'crab_unlocked';
+  const ATARI_UNLOCK_STORAGE_KEY = 'atari_unlocked';
   let isCrabUnlocked = false;
+  let isAtariUnlocked = false;
   try {
     isCrabUnlocked = window.localStorage.getItem(CRAB_UNLOCK_STORAGE_KEY) === 'true';
+    isAtariUnlocked = window.localStorage.getItem(ATARI_UNLOCK_STORAGE_KEY) === 'true';
   } catch {
     isCrabUnlocked = false;
+    isAtariUnlocked = false;
   }
 
   let allFighters: FighterProfile[] = [...DEFAULT_FIGHTER_PROFILES];
-  let roster: FighterProfile[] = getPlayableFighters(allFighters, isCrabUnlocked);
+  let roster: FighterProfile[] = getPlayableFighters(
+    allFighters,
+    isCrabUnlocked,
+    isAtariUnlocked
+  );
   const konamiDetector = new KonamiCodeDetector(3000);
   assets.preloadRoster(allFighters);
   assets.preloadWorldMap();
@@ -668,6 +682,8 @@ function bootstrap(): void {
     animTime: 0,
     crabUnlockBannerTimer: 0,
     crabUnlockFlashTimer: 0,
+    atariUnlockBannerTimer: 0,
+    atariUnlockFlashTimer: 0,
     scrollOffset: 0,
     targetScrollOffset: 0,
     scrollVelocity: 0,
@@ -711,7 +727,7 @@ function bootstrap(): void {
     } catch {
       // Ignora caso localStorage esteja indisponível
     }
-    roster = getPlayableFighters(allFighters, true);
+    roster = getPlayableFighters(allFighters, true, isAtariUnlocked);
     const crabIdx = roster.findIndex((f) => f.id === 'crab');
     if (crabIdx >= 0 && selectState.mode !== 'lan_client') {
       selectState.p1Index = crabIdx;
@@ -723,6 +739,39 @@ function bootstrap(): void {
     selectState.crabUnlockBannerTimer = 2.4;
     selectState.crabUnlockFlashTimer = 0.7;
     audio.playSecretUnlock();
+  };
+
+  const triggerPiBackdoorUnlock = (): void => {
+    if (isAtariUnlocked) {
+      const idx = roster.findIndex((f) => f.id === 'atari');
+      if (idx >= 0 && selectState.mode !== 'lan_client' && !selectState.p1Ready) {
+        selectState.p1Index = idx;
+        focusCarouselOnIndex(idx, 1);
+      }
+      selectState.atariUnlockBannerTimer = 2.0;
+      selectState.atariUnlockFlashTimer = 0.45;
+      audio.playAtariBackdoorUnlock();
+      return;
+    }
+
+    isAtariUnlocked = true;
+    try {
+      window.localStorage.setItem(ATARI_UNLOCK_STORAGE_KEY, 'true');
+    } catch {
+      // Ignora caso localStorage esteja indisponível
+    }
+    roster = getPlayableFighters(allFighters, isCrabUnlocked, true);
+    const atariIdx = roster.findIndex((f) => f.id === 'atari');
+    if (atariIdx >= 0 && selectState.mode !== 'lan_client') {
+      selectState.p1Index = atariIdx;
+      selectState.p1Ready = false;
+      focusCarouselOnIndex(atariIdx, 1);
+    } else if (atariIdx >= 0) {
+      focusCarouselOnIndex(atariIdx, 2);
+    }
+    selectState.atariUnlockBannerTimer = 2.2;
+    selectState.atariUnlockFlashTimer = 0.55;
+    audio.playAtariBackdoorUnlock();
   };
 
   let storyState: StoryState | null = null;
@@ -1066,6 +1115,9 @@ function bootstrap(): void {
     p1PunchQueued = false;
     p2PunchQueued = false;
     screen = 'match';
+    if (state.introPortalTimer > 0) {
+      audio.playTimeWarp();
+    }
     audio.playBell();
 
     if (tournamentState.mode === 'lan_host') {
@@ -1313,8 +1365,12 @@ function bootstrap(): void {
     screen = 'story_map';
     if (transition.portalIntro) {
       audio.playUnderworldPortal();
+    } else if (transition.isTimeTravel) {
+      audio.playTimeWarp();
     }
-    audio.startPlaneFlight(transition.flightDuration);
+    if (!transition.isTimeTravel) {
+      audio.startPlaneFlight(transition.flightDuration);
+    }
   };
 
   const startStoryStageMatch = (): void => {
@@ -1336,6 +1392,9 @@ function bootstrap(): void {
     p2PunchQueued = false;
     remoteClientPunchQueued = false;
     screen = 'match';
+    if (state.introPortalTimer > 0) {
+      audio.playTimeWarp();
+    }
     audio.playBell();
   };
 
@@ -1349,6 +1408,9 @@ function bootstrap(): void {
     p2PunchQueued = false;
     remoteClientPunchQueued = false;
     screen = 'match';
+    if (state.introPortalTimer > 0) {
+      audio.playTimeWarp();
+    }
     audio.playBell();
 
     if (selectState.mode === 'lan_host') {
@@ -1432,6 +1494,9 @@ function bootstrap(): void {
           state = createInitialGameState(getSelectedProfiles());
           p2PunchQueued = false;
           screen = 'match';
+          if (state.introPortalTimer > 0) {
+            audio.playTimeWarp();
+          }
           audio.playBell();
         }
         break;
@@ -1500,7 +1565,7 @@ function bootstrap(): void {
 
   void loadFightersRoster().then((loaded) => {
     allFighters = loaded;
-    const playable = getPlayableFighters(loaded, isCrabUnlocked);
+    const playable = getPlayableFighters(loaded, isCrabUnlocked, isAtariUnlocked);
     if (playable.length >= 2) {
       roster = playable;
     }
@@ -2847,6 +2912,16 @@ function bootstrap(): void {
     // Toque / clique na Tela de Seleção de Personagens
     if (screen === 'select') {
       audio.unlock();
+
+      // Backdoor secreto π ("The Net" 1995 / Mozart's Ghost): CTRL + SHIFT + Clique no símbolo π
+      const pi = SELECT_PI_BACKDOOR_RECT;
+      if (wx >= pi.x - 4 && wx <= pi.x + pi.w + 4 && wy >= pi.y - 4 && wy <= pi.y + pi.h + 4) {
+        if (event.ctrlKey && event.shiftKey) {
+          triggerPiBackdoorUnlock();
+        }
+        return;
+      }
+
       if (wy < 60 && wx < 220) {
         handleSelectBack();
         return;
@@ -3915,6 +3990,18 @@ function bootstrap(): void {
         selectState.crabUnlockFlashTimer = Math.max(
           0,
           (selectState.crabUnlockFlashTimer ?? 0) - frameDt
+        );
+      }
+      if ((selectState.atariUnlockBannerTimer ?? 0) > 0) {
+        selectState.atariUnlockBannerTimer = Math.max(
+          0,
+          (selectState.atariUnlockBannerTimer ?? 0) - frameDt
+        );
+      }
+      if ((selectState.atariUnlockFlashTimer ?? 0) > 0) {
+        selectState.atariUnlockFlashTimer = Math.max(
+          0,
+          (selectState.atariUnlockFlashTimer ?? 0) - frameDt
         );
       }
       renderSelectScreen(ctx, roster, selectState, assets, { muted: audio.muted });

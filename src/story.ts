@@ -540,6 +540,8 @@ export interface StoryMapTransitionState {
   fromCountry: string;
   toCoords: MapCoords;
   toCountry: string;
+  /** Verdadeiro quando o Atari participa da luta (animação de Portal Temporal + DeLorean). */
+  isTimeTravel?: boolean;
   flightDuration: number;
   arrivalBannerDuration: number;
   elapsed: number;
@@ -576,14 +578,16 @@ export function createStoryMapTransition(story: StoryState): StoryMapTransitionS
   }
 
   const prevOpp = story.currentStage > 0 ? story.opponents[story.currentStage - 1] : null;
+  const isTimeTravel = story.playerFighter.id === 'atari' || current.fighter.id === 'atari';
   return {
     isUnderworld: false,
     portalIntro: false,
+    isTimeTravel,
     fromCoords: prevOpp ? prevOpp.mapCoords : story.playerOriginCoords,
     fromCountry: prevOpp ? prevOpp.countryName : story.playerOriginCountry,
     toCoords: current.mapCoords,
     toCountry: current.countryName,
-    flightDuration: 2.8,
+    flightDuration: isTimeTravel ? 2.4 : 2.8,
     arrivalBannerDuration: 1.15,
     elapsed: 0,
     landed: false,

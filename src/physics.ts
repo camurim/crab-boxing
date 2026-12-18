@@ -57,7 +57,7 @@ export type ArmSide = 'top' | 'bottom';
 export type PunchKind = 'short' | 'long' | 'special';
 export type Facing = 1 | -1;
 export type MatchStatus = 'playing' | 'paused' | 'ko' | 'timeup';
-export type ArmType = 'sleeve' | 'muscular' | 'hairy' | 'classic';
+export type ArmType = 'sleeve' | 'muscular' | 'hairy' | 'classic' | 'classic_monochrome';
 export type HeadPlaceholder = 'mustache' | 'headband' | 'wild_beard' | 'classic';
 export type SpecialEffectType =
   | 'trickster'
@@ -73,6 +73,8 @@ export type SpecialEffectType =
   | 'aura_67_chaos'
   | 'tidal_wave'
   | 'crab_stealth'
+  | 'atari_glitch'
+  | 'atari_ping_pong'
   | 'comeback_uppercut'
   | 'gavel_slam'
   | 'crimson_vortex'
@@ -131,6 +133,7 @@ export interface FighterProfile {
   secret?: boolean;
   nemesisId?: string;
   konamiUnlock?: boolean;
+  piBackdoorUnlock?: boolean;
   unlockable?: boolean;
   countryName?: string;
   mapCoords?: MapCoords;
@@ -177,9 +180,15 @@ export function getFighterWinQuotes(
 
 export function getPlayableFighters(
   profiles: readonly FighterProfile[],
-  includeKonamiUnlocked = false
+  includeKonamiUnlocked = false,
+  includePiBackdoorUnlocked = false
 ): FighterProfile[] {
-  return profiles.filter((f) => !f.secret && (includeKonamiUnlocked || !f.konamiUnlock));
+  return profiles.filter(
+    (f) =>
+      !f.secret &&
+      (includeKonamiUnlocked || !f.konamiUnlock) &&
+      (includePiBackdoorUnlocked || !f.piBackdoorUnlock)
+  );
 }
 
 export function getSecretBosses(profiles: readonly FighterProfile[]): FighterProfile[] {
@@ -664,6 +673,51 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     },
   },
   {
+    id: 'atari',
+    name: 'Atari',
+    tagline: 'O Clássico de 1980',
+    nickname: 'O Clássico de 1980',
+    styleTag: 'Retrô / Monocromático',
+    secret: false,
+    unlockable: true,
+    piBackdoorUnlock: true,
+    countryName: '1980 (Viagem no Tempo)',
+    mapCoords: { x: 0.14, y: 0.24 },
+    headNormal: 'heads/atari_topdown.png',
+    headHit: 'heads/atari_hit.png',
+    headSelect: 'heads/atari_select.png',
+    headHud: 'heads/atari_hud.png',
+    headWin: 'heads/atari_win.png',
+    headLose: 'heads/atari_lose.png',
+    winQuotes: [
+      '8-bits são mais que suficientes para você.',
+      'O clássico nunca perde o timing!',
+      'BIP. BOP. K.O.',
+    ],
+    visualStyle: {
+      skinColor: '#000000',
+      hairColor: '#000000',
+      headPlaceholder: 'classic',
+      armType: 'classic_monochrome',
+      armColor: '#000000',
+      gloveColor: '#000000',
+      wristbandColor: '#000000',
+      armScale: 1.0,
+    },
+    special: {
+      name: 'Glitch',
+      effectType: 'atari_glitch',
+      color: '#22C55E',
+      damagePoints: 8,
+    },
+    secondarySpecial: {
+      name: 'Ping Pong',
+      effectType: 'atari_ping_pong',
+      color: '#FFFFFF',
+      damagePoints: 12,
+    },
+  },
+  {
     id: 'sparring',
     name: 'Sparring',
     tagline: 'Genérico',
@@ -887,6 +941,15 @@ export interface Fighter {
   gloveScale: number;
   dashVelocity: number;
   specialRetreatDone: boolean;
+  /** Especial 1 do Atari ("Glitch"): intangibilidade por 1.5s após o golpe. */
+  isIntangible: boolean;
+  intangibleTimer: number;
+  /** Especial 2 do Atari ("Ping Pong"): janela de timing e combo alternado com magnetismo Y. */
+  pingPongWindowTimer: number;
+  pingPongWindowTotal: number;
+  pingPongNextArm: ArmSide | null;
+  pingPongComboCount: number;
+  pingPongMagnetY: number | null;
 }
 
 export interface ArmGeometry {
@@ -932,7 +995,7 @@ export interface ImpactParticle {
   spin: number;
   size: number;
   color: string;
-  shape: 'star' | 'dot' | 'bill' | 'dust' | 'coin' | 'note' | 'drumstick';
+  shape: 'star' | 'dot' | 'bill' | 'dust' | 'coin' | 'note' | 'drumstick' | 'pixel_square';
   glyph?: string;
   elapsed: number;
   duration: number;
@@ -969,6 +1032,14 @@ export type CombatEvent =
       x: number;
       y: number;
     }
+  | {
+      type: 'ping_pong_hit';
+      attackerId: 1 | 2;
+      defenderId: 1 | 2;
+      comboCount: number;
+      x: number;
+      y: number;
+    }
   | { type: 'ko'; winnerId: 1 | 2 }
   | { type: 'timeup'; winnerId: 1 | 2 | 0 };
 
@@ -1001,6 +1072,9 @@ export interface GameState {
   specialBannerColor: string;
   specialBannerTimer: number;
   specialEffect: SpecialVisualState | null;
+  /** Animação de entrada via Portal Temporal + DeLorean (~1.55s) quando o Atari entra no ringue. */
+  introPortalTimer: number;
+  introPortalDuration: number;
   shakeTimer: number;
   shakeIntensity: number;
   matchEndDelay: number;
@@ -1053,6 +1127,13 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     gloveScale: 1.0,
     dashVelocity: 0,
     specialRetreatDone: false,
+    isIntangible: false,
+    intangibleTimer: 0,
+    pingPongWindowTimer: 0,
+    pingPongWindowTotal: 0.35,
+    pingPongNextArm: null,
+    pingPongComboCount: 0,
+    pingPongMagnetY: null,
   };
 }
 
@@ -1077,6 +1158,8 @@ export function createInitialGameState(
     specialBannerColor: '#ffd166',
     specialBannerTimer: 0,
     specialEffect: null,
+    introPortalTimer: p1Profile.id === 'atari' || p2Profile.id === 'atari' ? 1.55 : 0,
+    introPortalDuration: 1.55,
     shakeTimer: 0,
     shakeIntensity: 0,
     matchEndDelay: 0,
@@ -1672,6 +1755,12 @@ export function cancelSpecial(fighter: Fighter, state?: GameState): void {
   fighter.armScaleMultiplier = 1.0;
   fighter.gloveScale = 1.0;
   fighter.dashVelocity = 0;
+  fighter.isIntangible = false;
+  fighter.intangibleTimer = 0;
+  fighter.pingPongWindowTimer = 0;
+  fighter.pingPongNextArm = null;
+  fighter.pingPongComboCount = 0;
+  fighter.pingPongMagnetY = null;
 
   if (fighter.punch.kind === 'special') {
     fighter.punch.active = false;
@@ -1716,10 +1805,15 @@ function startSpecial(
     return;
   }
 
-  // Seleção de Especial Secundário (Crab: segurando para TRÁS ou diagonal + Especial)
+  // Seleção de Especial Secundário:
+  // - Atari: Trás + Especial dispara "Ping Pong"; parado/frente/cima/baixo dispara "Glitch"
+  // - Crab: Trás ou diagonal + Especial dispara "Soco Andando de Lado"
   const holdingBack = Boolean(input && input.moveX * attacker.facing < 0);
   const holdingDiagonal = Boolean(input && input.moveX !== 0 && input.moveY !== 0);
-  const useSecondary = Boolean(attacker.profile.secondarySpecial && (holdingBack || holdingDiagonal));
+  const isAtari = attacker.profile.id === 'atari';
+  const useSecondary = Boolean(
+    attacker.profile.secondarySpecial && (isAtari ? holdingBack : holdingBack || holdingDiagonal)
+  );
   const special = useSecondary
     ? (attacker.profile.secondarySpecial as SpecialConfig)
     : (attacker.profile.special ?? DEFAULT_SPECIAL_CONFIG);
@@ -1733,7 +1827,11 @@ function startSpecial(
       ? 0.72
       : special.effectType === 'crab_stealth'
         ? 0.68
-        : FIGHTER_CONSTANTS.specialPunchDuration;
+        : special.effectType === 'atari_glitch'
+          ? 0.42
+          : special.effectType === 'atari_ping_pong'
+            ? 0.44
+            : FIGHTER_CONSTANTS.specialPunchDuration;
 
   attacker.specialMeter = 0;
   attacker.isSpecialReady = false;
@@ -1893,6 +1991,11 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       circlesOverlap(clawCenter, 38, defGeom.head, 28);
   }
 
+  // Especial 1 do Atari ("Glitch"): intangibilidade absoluta por 1.5s (todos os socos e projéteis atravessam sem dano/stun/knockback)
+  if (defender.isIntangible && defender.intangibleTimer > 0) {
+    return;
+  }
+
   // Durante a fase furtiva pura do Crab (stealthAlpha < 0.5), ataques normais passam no vazio
   if (!isSpecial && defender.stealthAlpha < 0.5) {
     return;
@@ -1913,9 +2016,120 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
 
     if (isSpecial) {
       const special = getActiveSpecialConfig(attacker);
+
+      // Especial 2 do Atari ("Ping Pong"): primeiro golpe abre janela de combo alternado com magnetismo Y!
+      if (special.effectType === 'atari_ping_pong') {
+        const firstPts = 3;
+        attacker.score = Math.min(KO_SCORE, attacker.score + firstPts);
+        attacker.specialHits += 1;
+
+        defender.stunTimer = 0.54;
+        defender.hitFlashTimer = 0.22;
+        defender.punch.active = false;
+        cancelSpecial(defender, state);
+
+        // Recuo curto para manter o oponente na zona de Ping Pong
+        defender.knockbackVx = attacker.facing * 95;
+        defender.knockbackVy = 0;
+
+        const nextArm: ArmSide = attacker.punch.arm === 'top' ? 'bottom' : 'top';
+        const targetShoulderOffsetY =
+          nextArm === 'top' ? -FIGHTER_CONSTANTS.shoulderOffsetY : FIGHTER_CONSTANTS.shoulderOffsetY;
+        attacker.pingPongComboCount = 1;
+        attacker.pingPongNextArm = nextArm;
+        attacker.pingPongWindowTotal = 0.36;
+        attacker.pingPongWindowTimer = 0.36;
+        attacker.pingPongMagnetY = Math.max(
+          RING.top + FIGHTER_CONSTANTS.ropeMarginY,
+          Math.min(RING.bottom - FIGHTER_CONSTANTS.ropeMarginY, attacker.y + targetShoulderOffsetY)
+        );
+
+        addSpecialMeter(defender, FIGHTER_CONSTANTS.specialGainTakenHit, state);
+        state.shakeTimer = 0.16;
+        state.shakeIntensity = 7;
+
+        state.floatingEffects.push({
+          x: defGeom.nose.x,
+          y: defGeom.nose.y - 22,
+          vy: -62,
+          text: 'PING!',
+          color: '#FFFFFF',
+          elapsed: 0,
+          duration: 0.75,
+          scale: 1.45,
+        });
+
+        // Flash quadrado branco puro (8-bit) + partículas pixeladas
+        for (let i = 0; i < 10; i++) {
+          const angle = (Math.random() - 0.5) * Math.PI * 1.4 + (attacker.facing > 0 ? 0 : Math.PI);
+          const speed = 95 + Math.random() * 170;
+          state.particles.push({
+            x: defGeom.nose.x,
+            y: defGeom.nose.y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            rotation: 0,
+            spin: 0,
+            size: i === 0 ? 16 : 5 + Math.random() * 4,
+            color: '#FFFFFF',
+            shape: 'pixel_square',
+            elapsed: 0,
+            duration: i === 0 ? 0.14 : 0.28 + Math.random() * 0.14,
+          });
+        }
+
+        state.events.push({
+          type: 'ping_pong_hit',
+          attackerId: attacker.id,
+          defenderId: defender.id,
+          comboCount: 1,
+          x: defGeom.nose.x,
+          y: defGeom.nose.y,
+        });
+
+        if (attacker.score >= KO_SCORE) {
+          attacker.pingPongWindowTimer = 0;
+          attacker.pingPongNextArm = null;
+          attacker.pingPongMagnetY = null;
+          state.status = 'ko';
+          state.winnerId = attacker.id;
+          state.winReason = 'ko';
+          state.matchEndDelay = 1.0;
+          cancelSpecial(state.fighters[0], state);
+          cancelSpecial(state.fighters[1], state);
+          state.events.push({ type: 'ko', winnerId: attacker.id });
+        }
+        return;
+      }
+
       const points = Math.max(1, Math.round(special.damagePoints));
       attacker.score = Math.min(KO_SCORE, attacker.score + points);
       attacker.specialHits += 1;
+
+      // Especial 1 do Atari ("Glitch"): ativa intangibilidade de 1.5s + partículas de falha de cartucho
+      if (special.effectType === 'atari_glitch') {
+        attacker.isIntangible = true;
+        attacker.intangibleTimer = 1.5;
+        attacker.specialRetreatDone = true;
+        const glitchPalette = ['#00FF88', '#FF0055', '#000000', '#FFFFFF'];
+        for (let i = 0; i < 14; i++) {
+          const angle = (Math.random() - 0.5) * Math.PI * 1.6 + (attacker.facing > 0 ? 0 : Math.PI);
+          const speed = 90 + Math.random() * 190;
+          state.particles.push({
+            x: defGeom.nose.x + (Math.random() - 0.5) * 16,
+            y: defGeom.nose.y + (Math.random() - 0.5) * 16,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            rotation: 0,
+            spin: 0,
+            size: 5 + Math.random() * 6,
+            color: glitchPalette[i % glitchPalette.length],
+            shape: 'pixel_square',
+            elapsed: 0,
+            duration: 0.34 + Math.random() * 0.2,
+          });
+        }
+      }
 
       // Breve stun extra ("ofuscado pelo flash") no Soco Fotográfico do All-Z
       defender.stunTimer =
@@ -2240,6 +2454,12 @@ function stepFighter(
   if (fighter.punchCooldownTimer > 0) {
     fighter.punchCooldownTimer = Math.max(0, fighter.punchCooldownTimer - dt);
   }
+  if (fighter.intangibleTimer > 0) {
+    fighter.intangibleTimer = Math.max(0, fighter.intangibleTimer - dt);
+    if (fighter.intangibleTimer <= 0) {
+      fighter.isIntangible = false;
+    }
+  }
 
   // Segurança: se o lutador está em stun ou sem soco especial ativo, garante limpeza imediata
   if (
@@ -2441,6 +2661,19 @@ function stepFighter(
       }
     }
 
+    // Atari ("atari_glitch"): ativa 1.5s de intangibilidade logo após desferir o golpe (mesmo errando)
+    if (
+      fighter.specialActive &&
+      fighter.stunTimer <= 0 &&
+      !fighter.specialRetreatDone &&
+      getActiveSpecialConfig(fighter).effectType === 'atari_glitch' &&
+      fighter.punch.elapsed >= fighter.punch.duration * 0.28
+    ) {
+      fighter.specialRetreatDone = true;
+      fighter.isIntangible = true;
+      fighter.intangibleTimer = 1.5;
+    }
+
     // Efeito característico do Murim ("dash_retreat"): mesmo errando, foge para trás após o golpe com poeira
     if (
       fighter.specialActive &&
@@ -2552,8 +2785,193 @@ function stepFighter(
       fighter.punch.active = false;
       fighter.punchCooldownTimer = FIGHTER_CONSTANTS.punchCooldown;
       if (wasSpecialPunch) {
+        // Preserva o buff pós-golpe do Atari apenas na conclusão natural do golpe (cancelSpecial limpa em Counter Hit/KO/restart)
+        const keepIntangible = fighter.isIntangible && fighter.intangibleTimer > 0;
+        const keepIntangibleTimer = fighter.intangibleTimer;
+        const keepPingPong = fighter.pingPongWindowTimer > 0;
+        const keepPPWindow = fighter.pingPongWindowTimer;
+        const keepPPNextArm = fighter.pingPongNextArm;
+        const keepPPCombo = fighter.pingPongComboCount;
+        const keepPPMagnetY = fighter.pingPongMagnetY;
+
         cancelSpecial(fighter, state);
+
+        if (keepIntangible) {
+          fighter.isIntangible = true;
+          fighter.intangibleTimer = keepIntangibleTimer;
+        }
+        if (keepPingPong) {
+          fighter.pingPongWindowTimer = keepPPWindow;
+          fighter.pingPongNextArm = keepPPNextArm;
+          fighter.pingPongComboCount = keepPPCombo;
+          fighter.pingPongMagnetY = keepPPMagnetY;
+        }
       }
+    }
+  }
+
+  // Especial 2 do Atari ("Ping Pong"): magnetismo Y automático + janela de timing (~0.35s) para encadear 3 a 5 golpes alternados!
+  let pingPongConsumedPunch = false;
+  if (fighter.pingPongWindowTimer > 0 && fighter.stunTimer <= 0) {
+    // Puxa suavemente o eixo Y do oponente para alinhar com a próxima mão do Atari
+    if (fighter.pingPongMagnetY !== null) {
+      const pull = Math.min(1, dt * 16);
+      opponent.y += (fighter.pingPongMagnetY - opponent.y) * pull;
+      // Mantém o oponente a curta distância de trocação na frente do Atari
+      const idealOppX = Math.max(
+        RING.left + FIGHTER_CONSTANTS.ropeMarginX,
+        Math.min(RING.right - FIGHTER_CONSTANTS.ropeMarginX, fighter.x + fighter.facing * 86)
+      );
+      opponent.x += (idealOppX - opponent.x) * Math.min(1, dt * 10);
+    }
+
+    const windowElapsed = fighter.pingPongWindowTotal - fighter.pingPongWindowTimer;
+    fighter.pingPongWindowTimer = Math.max(0, fighter.pingPongWindowTimer - dt);
+
+    if (input.punchPressed) {
+      pingPongConsumedPunch = true;
+      if (windowElapsed < 0.055) {
+        // Apertou cedo demais: encerra a sequência imediatamente
+        fighter.pingPongWindowTimer = 0;
+        fighter.pingPongNextArm = null;
+        fighter.pingPongComboCount = 0;
+        fighter.pingPongMagnetY = null;
+      } else {
+        // Timing perfeito! Desfere o próximo golpe alternado da sequência Ping Pong
+        // Encerra a fase inicial do especial antes de trocar punch.kind para 'short', evitando cancelar a janela de combo
+        if (fighter.specialActive) {
+          fighter.specialActive = false;
+          fighter.activeSpecialVariant = 0;
+          fighter.specialTimer = 0;
+          fighter.specialPhase = 'none';
+          fighter.specialHitboxActive = false;
+          if (state.activeSpecialPlayerId === fighter.id) {
+            state.activeSpecialPlayerId = 0;
+          }
+          if (state.specialEffect && state.specialEffect.attackerId === fighter.id) {
+            state.specialEffect = null;
+          }
+        }
+        const nextCombo = fighter.pingPongComboCount + 1;
+        const strikeArm: ArmSide = fighter.pingPongNextArm ?? fighter.nextArm;
+        fighter.pingPongComboCount = nextCombo;
+        fighter.nextArm = strikeArm === 'top' ? 'bottom' : 'top';
+        fighter.punch = {
+          active: true,
+          arm: strikeArm,
+          kind: 'short',
+          elapsed: 0,
+          duration: 0.14,
+          hitResolved: true,
+          wasBlocked: false,
+        };
+        fighter.punchCooldownTimer = 0;
+
+        const isFinisher = nextCombo >= 5;
+        const pts = isFinisher ? 3 : 2;
+        fighter.score = Math.min(KO_SCORE, fighter.score + pts);
+        fighter.specialHits += 1;
+
+        const defGeom = getFighterGeometry(opponent);
+        opponent.hitFlashTimer = 0.24;
+        opponent.punch.active = false;
+        cancelSpecial(opponent, state);
+
+        if (isFinisher) {
+          opponent.stunTimer = FIGHTER_CONSTANTS.specialStunDuration;
+          opponent.knockbackVx = fighter.facing * FIGHTER_CONSTANTS.roarHeavyKnockbackSpeed;
+          opponent.knockbackVy = (opponent.y - fighter.y) * 1.4;
+          fighter.pingPongWindowTimer = 0;
+          fighter.pingPongNextArm = null;
+          fighter.pingPongComboCount = 0;
+          fighter.pingPongMagnetY = null;
+          state.shakeTimer = 0.28;
+          state.shakeIntensity = 12;
+        } else {
+          opponent.stunTimer = 0.5;
+          opponent.knockbackVx = fighter.facing * 85;
+          opponent.knockbackVy = 0;
+          const upcomingArm: ArmSide = strikeArm === 'top' ? 'bottom' : 'top';
+          const shoulderOffY =
+            upcomingArm === 'top'
+              ? -FIGHTER_CONSTANTS.shoulderOffsetY
+              : FIGHTER_CONSTANTS.shoulderOffsetY;
+          fighter.pingPongNextArm = upcomingArm;
+          fighter.pingPongWindowTotal = 0.35;
+          fighter.pingPongWindowTimer = 0.35;
+          fighter.pingPongMagnetY = Math.max(
+            RING.top + FIGHTER_CONSTANTS.ropeMarginY,
+            Math.min(RING.bottom - FIGHTER_CONSTANTS.ropeMarginY, fighter.y + shoulderOffY)
+          );
+          state.shakeTimer = 0.12;
+          state.shakeIntensity = 6;
+        }
+
+        const label =
+          nextCombo === 2
+            ? 'PONG!'
+            : isFinisher
+              ? `PING-PONG x${nextCombo}!`
+              : `PING-PONG x${nextCombo}!`;
+        state.floatingEffects.push({
+          x: defGeom.nose.x,
+          y: defGeom.nose.y - 22,
+          vy: -68,
+          text: label,
+          color: '#FFFFFF',
+          elapsed: 0,
+          duration: 0.78,
+          scale: isFinisher ? 1.65 : 1.4,
+        });
+
+        // Flash quadrado branco puro (8-bit) + partículas pixeladas
+        const pCount = isFinisher ? 14 : 9;
+        for (let i = 0; i < pCount; i++) {
+          const angle = (Math.random() - 0.5) * Math.PI * 1.5 + (fighter.facing > 0 ? 0 : Math.PI);
+          const speed = (isFinisher ? 130 : 95) + Math.random() * 185;
+          state.particles.push({
+            x: defGeom.nose.x,
+            y: defGeom.nose.y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            rotation: 0,
+            spin: 0,
+            size: i === 0 ? (isFinisher ? 22 : 16) : 5 + Math.random() * 4,
+            color: '#FFFFFF',
+            shape: 'pixel_square',
+            elapsed: 0,
+            duration: i === 0 ? 0.14 : 0.28 + Math.random() * 0.14,
+          });
+        }
+
+        state.events.push({
+          type: 'ping_pong_hit',
+          attackerId: fighter.id,
+          defenderId: opponent.id,
+          comboCount: nextCombo,
+          x: defGeom.nose.x,
+          y: defGeom.nose.y,
+        });
+
+        if (fighter.score >= KO_SCORE) {
+          fighter.pingPongWindowTimer = 0;
+          fighter.pingPongNextArm = null;
+          fighter.pingPongComboCount = 0;
+          fighter.pingPongMagnetY = null;
+          state.status = 'ko';
+          state.winnerId = fighter.id;
+          state.winReason = 'ko';
+          state.matchEndDelay = 1.0;
+          cancelSpecial(state.fighters[0], state);
+          cancelSpecial(state.fighters[1], state);
+          state.events.push({ type: 'ko', winnerId: fighter.id });
+        }
+      }
+    } else if (fighter.pingPongWindowTimer <= 0) {
+      // Janela expirou sem apertar soco: encerra a sequência imediatamente
+      fighter.pingPongNextArm = null;
+      fighter.pingPongComboCount = 0;
+      fighter.pingPongMagnetY = null;
     }
   }
 
@@ -2580,7 +2998,12 @@ function stepFighter(
       !fighter.specialActive
     ) {
       startSpecial(fighter, opponent, state, input);
-    } else if (input.punchPressed && !fighter.punch.active && fighter.punchCooldownTimer <= 0) {
+    } else if (
+      !pingPongConsumedPunch &&
+      input.punchPressed &&
+      !fighter.punch.active &&
+      fighter.punchCooldownTimer <= 0
+    ) {
       startPunch(fighter, opponent, state);
     }
   }
@@ -2666,6 +3089,12 @@ export function stepGame(
     if (state.matchEndDelay > 0) {
       state.matchEndDelay = Math.max(0, state.matchEndDelay - dt);
     }
+    return;
+  }
+
+  // Animação de entrada temporal com o DeLorean (~1.55s) quando o Atari entra no ringue
+  if (state.introPortalTimer > 0) {
+    state.introPortalTimer = Math.max(0, state.introPortalTimer - dt);
     return;
   }
 

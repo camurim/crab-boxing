@@ -101,7 +101,17 @@ export interface SelectScreenState {
   lastMovedPlayer: 1 | 2;
   crabUnlockBannerTimer?: number;
   crabUnlockFlashTimer?: number;
+  atariUnlockBannerTimer?: number;
+  atariUnlockFlashTimer?: number;
 }
+
+/** Área discreta do símbolo π (homenagem a "The Net" 1995 / Mozart's Ghost) no canto inferior direito da Tela de Seleção. */
+export const SELECT_PI_BACKDOOR_RECT = {
+  x: WORLD_WIDTH - 34,
+  y: WORLD_HEIGHT - 28,
+  w: 30,
+  h: 24,
+} as const;
 
 const VISUAL_HEAD_RADIUS = FIGHTER_CONSTANTS.headRadius;
 
@@ -110,6 +120,7 @@ const ARM_TYPE_TAGLINES: Record<string, string> = {
   muscular: 'Marombado',
   hairy: 'Peludo',
   classic: 'Genérico',
+  classic_monochrome: 'Retrô / Monocromático',
 };
 
 function getFighterTagline(profile: FighterProfile): string {
@@ -690,6 +701,46 @@ function drawStyledArm(
       ctx.fillStyle = 'rgba(255, 209, 102, 0.35)';
       ctx.fill();
     }
+    ctx.restore();
+    return;
+  }
+
+  // REGRA VISUAL OBRIGATÓRIA (Atari 1980): braços e luvas 100% preto sólido absoluto (#000000),
+  // silhueta geométrica/pixelada fiel ao Atari 2600, sem brilho, sem contorno colorido, sem munhequeira e sem detalhes.
+  if (style.armType === 'classic_monochrome') {
+    const monoArmW = Math.round(11 * scale);
+    const monoGloveW = Math.round(FIGHTER_CONSTANTS.gloveRadius * 1.95);
+    const monoGloveH = Math.round(FIGHTER_CONSTANTS.gloveRadius * 1.7);
+
+    ctx.save();
+    ctx.strokeStyle = '#000000';
+    ctx.fillStyle = '#000000';
+    ctx.lineCap = 'square';
+    ctx.lineJoin = 'miter';
+    ctx.lineWidth = monoArmW;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(arm.shoulder.x), Math.round(arm.shoulder.y));
+    ctx.lineTo(Math.round(arm.elbow.x), Math.round(arm.elbow.y));
+    ctx.lineTo(Math.round(arm.glove.x), Math.round(arm.glove.y));
+    ctx.stroke();
+
+    // Silhueta geométrica/pixelada da luva (bloco sólido #000000 com polegar em degrau retrô)
+    const gx = Math.round(arm.glove.x);
+    const gy = Math.round(arm.glove.y);
+    ctx.fillRect(
+      gx - Math.round(monoGloveW * 0.5),
+      gy - Math.round(monoGloveH * 0.5),
+      monoGloveW,
+      monoGloveH
+    );
+    // Polegar quadrado retrô voltado para dentro
+    const thumbSize = Math.round(monoGloveH * 0.42);
+    ctx.fillRect(
+      gx - facing * Math.round(monoGloveW * 0.25) - Math.round(thumbSize * 0.5),
+      gy - sideSign * Math.round(monoGloveH * 0.58) - Math.round(thumbSize * 0.5),
+      thumbSize,
+      thumbSize
+    );
     ctx.restore();
     return;
   }
@@ -2152,8 +2203,15 @@ function drawFighter(
   const effectType = activeSpec.effectType;
 
   ctx.save();
-  const stealthAlpha = Math.max(0.15, Math.min(1, fighter.stealthAlpha ?? 1));
+  const isGlitchIntangible = Boolean(fighter.isIntangible && fighter.intangibleTimer > 0);
+  const glitchTick = Math.floor(performance.now() / 36);
+  const glitchAlpha = isGlitchIntangible ? (glitchTick % 2 === 0 ? 0.52 : 0.84) : 1;
+  const stealthAlpha = Math.max(0.15, Math.min(1, (fighter.stealthAlpha ?? 1) * glitchAlpha));
   ctx.globalAlpha = stealthAlpha;
+  if (isGlitchIntangible) {
+    const jitterX = ((glitchTick * 17) % 7) - 3;
+    ctx.translate(jitterX, 0);
+  }
 
   ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
   ctx.beginPath();
@@ -2313,6 +2371,60 @@ function drawFighter(
   // Camada 2: Cabeça grande e expressiva (headNormal / headHit ou fallback vetorial)
   drawExpressiveHead(ctx, fighter, geom.head, geom.nose, assets);
 
+  // Especial 1 do Atari ("Glitch"): scanlines deslocadas e fatias horizontais piscando (#000000, #00FF88, #FF0055)
+  if (isGlitchIntangible) {
+    const sliceColors = ['#000000', '#00FF88', '#FF0055'];
+    ctx.save();
+    ctx.globalAlpha = 0.88;
+    const baseLeft = Math.round(fighter.x - VISUAL_HEAD_RADIUS - 14);
+    const baseTop = Math.round(fighter.y - VISUAL_HEAD_RADIUS - 8);
+    const totalW = VISUAL_HEAD_RADIUS * 2 + 28;
+    const totalH = VISUAL_HEAD_RADIUS * 2 + 16;
+    for (let s = 0; s < 7; s++) {
+      const hash = (glitchTick * 13 + s * 29) % 100;
+      const sy = baseTop + Math.round(((s + 0.35) / 7) * totalH);
+      const sh = 3 + (hash % 4);
+      const sxOffset = ((hash % 19) - 9) * 2;
+      const sw = Math.round(totalW * (0.45 + (hash % 45) / 100));
+      ctx.fillStyle = sliceColors[(glitchTick + s) % sliceColors.length];
+      ctx.fillRect(baseLeft + sxOffset, sy, sw, sh);
+    }
+    // Scanlines finas estilo TV CRT com falha de cartucho
+    ctx.fillStyle = 'rgba(0, 255, 136, 0.25)';
+    for (let y = baseTop; y < baseTop + totalH; y += 5) {
+      ctx.fillRect(baseLeft, y, totalW, 1);
+    }
+    ctx.restore();
+  }
+
+  // Especial 2 do Atari ("Ping Pong"): flash branco quadrado na outra luva indicando a janela de timing (~0.35s)
+  if (fighter.pingPongWindowTimer > 0 && fighter.pingPongNextArm) {
+    const cueGlove =
+      fighter.pingPongNextArm === 'top' ? geom.topArm.glove : geom.bottomArm.glove;
+    const windowElapsed = fighter.pingPongWindowTotal - fighter.pingPongWindowTimer;
+    const inSweetSpot = windowElapsed >= 0.055;
+    const pulse = Math.floor(performance.now() / 45) % 2 === 0;
+    const sqSize = inSweetSpot ? (pulse ? 30 : 24) : 16;
+    ctx.save();
+    ctx.globalAlpha = inSweetSpot ? 0.96 : 0.45;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(
+      Math.round(cueGlove.x - sqSize / 2),
+      Math.round(cueGlove.y - sqSize / 2),
+      sqSize,
+      sqSize
+    );
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(
+      Math.round(cueGlove.x - sqSize / 2),
+      Math.round(cueGlove.y - sqSize / 2),
+      sqSize,
+      sqSize
+    );
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -2466,6 +2578,11 @@ function drawEffects(ctx: CanvasRenderingContext2D, state: GameState): void {
       ctx.arc(len / 2 + 1.5, 0, 3.2 * scale, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    } else if (p.shape === 'pixel_square') {
+      // Flash quadrado branco puro / pixels 8-bit (Atari - Glitch & Ping Pong)
+      const side = Math.max(3, Math.round(p.size * scale));
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x - side / 2), Math.round(p.y - side / 2), side, side);
     } else if (p.shape === 'dust') {
       // Nuvenzinha de poeira (fuga do Murim / fumaça do Momó)
       ctx.globalAlpha = alpha * 0.65;
@@ -2768,6 +2885,239 @@ function drawOverlay(
   ctx.restore();
 }
 
+// ============================================================================
+// PORTAL TEMPORAL & DELOREAN RETRÔ (ORIGEM DO ATARI 1980)
+// ============================================================================
+function drawTimePortalVortex(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  time: number,
+  openFactor: number
+): void {
+  if (openFactor <= 0.01 || radius <= 1) return;
+  const r = radius * openFactor;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Halo neon externo azul/ciano
+  const grad = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r * 1.35);
+  grad.addColorStop(0, `rgba(255, 255, 255, ${0.95 * openFactor})`);
+  grad.addColorStop(0.32, `rgba(34, 211, 238, ${0.85 * openFactor})`);
+  grad.addColorStop(0.68, `rgba(37, 99, 235, ${0.55 * openFactor})`);
+  grad.addColorStop(1, 'rgba(37, 99, 235, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Anéis giratórios do vórtice
+  for (let i = 0; i < 3; i++) {
+    const ringR = r * (0.42 + i * 0.26);
+    const startAngle = time * (5.5 + i * 2.2) * (i % 2 === 0 ? 1 : -1);
+    ctx.strokeStyle = i === 0 ? '#ffffff' : i === 1 ? '#67e8f9' : '#38bdf8';
+    ctx.lineWidth = 3 - i * 0.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, startAngle, startAngle + Math.PI * 1.45);
+    ctx.stroke();
+  }
+
+  // Raios elétricos irradiando do portal
+  ctx.strokeStyle = '#e0f2fe';
+  ctx.lineWidth = 1.8;
+  for (let b = 0; b < 6; b++) {
+    const baseAng = (b / 6) * Math.PI * 2 + time * 4.2;
+    const len = r * (0.95 + 0.32 * Math.sin(time * 24 + b * 1.9));
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(baseAng) * r * 0.25, Math.sin(baseAng) * r * 0.25);
+    const midAng = baseAng + Math.sin(time * 31 + b * 3.1) * 0.22;
+    ctx.lineTo(Math.cos(midAng) * len * 0.62, Math.sin(midAng) * len * 0.62);
+    ctx.lineTo(Math.cos(baseAng) * len, Math.sin(baseAng) * len);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawRetroDeLorean(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  scale: number,
+  time: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+
+  // Sombra suave no chão
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.beginPath();
+  ctx.roundRect(-27, -12, 56, 26, 5);
+  ctx.fill();
+
+  // Fluxo azul neon ao redor do chassi (88 MPH!)
+  const fluxPulse = 0.65 + 0.35 * Math.sin(time * 34);
+  ctx.strokeStyle = `rgba(56, 189, 248, ${0.8 * fluxPulse})`;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.roundRect(-29, -15, 58, 30, 5);
+  ctx.stroke();
+
+  // Carroceria aço escovado (silhueta geométrica de cunha anos 80)
+  const bodyGrad = ctx.createLinearGradient(0, -14, 0, 14);
+  bodyGrad.addColorStop(0, '#e2e8f0');
+  bodyGrad.addColorStop(0.5, '#94a3b8');
+  bodyGrad.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = bodyGrad;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(28, -11);
+  ctx.lineTo(28, 11);
+  ctx.lineTo(14, 14);
+  ctx.lineTo(-27, 13);
+  ctx.lineTo(-28, -13);
+  ctx.lineTo(14, -14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Para-brisa e teto escuro (portas asa-de-gaivota)
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.moveTo(14, -10);
+  ctx.lineTo(14, 10);
+  ctx.lineTo(-10, 9);
+  ctx.lineTo(-10, -9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Friso central das portas asa-de-gaivota
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-10, 0);
+  ctx.lineTo(14, 0);
+  ctx.stroke();
+
+  // Persianas traseiras + reatores azul-ciano (Mr. Fusion / Capacitor de Fluxo)
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(-25, -10, 13, 20);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(-27, -9, 4, 6);
+  ctx.fillRect(-27, 3, 4, 6);
+
+  // Faróis dianteiros brilhantes
+  ctx.fillStyle = '#fef08a';
+  ctx.fillRect(26, -10, 3, 5);
+  ctx.fillRect(26, 5, 3, 5);
+
+  ctx.restore();
+}
+
+function drawAtariRingEntrance(ctx: CanvasRenderingContext2D, state: GameState): void {
+  if (state.introPortalTimer <= 0 || state.introPortalDuration <= 0) return;
+  const elapsed = state.introPortalDuration - state.introPortalTimer;
+  const t = Math.max(0, Math.min(1, elapsed / state.introPortalDuration));
+
+  for (const fighter of state.fighters) {
+    if (fighter.profile.id !== 'atari') continue;
+
+    const fromLeft = fighter.id === 1;
+    const dir = fromLeft ? 1 : -1;
+    const portalX = fromLeft ? RING.left + 44 : RING.right - 44;
+    const portalY = fighter.y;
+
+    // Abertura e fechamento do portal temporal
+    const openFactor =
+      t < 0.2 ? t / 0.2 : t > 0.78 ? Math.max(0, (1 - t) / 0.22) : 1;
+
+    // Duas trilhas de fogo/luz no chão deixadas pelo DeLorean
+    const carT = Math.max(0, Math.min(1, (t - 0.14) / 0.64));
+    const exitX = fromLeft ? RING.right + 90 : RING.left - 90;
+    const carX = portalX + (exitX - portalX) * carT;
+    const trailEndX = t < 0.78 ? carX : exitX;
+    const trailAlpha = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : Math.min(1, carT * 3);
+
+    if (carT > 0.01 && trailAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = trailAlpha;
+      const trackOffsets = [-11, 11];
+      for (const oy of trackOffsets) {
+        // Brilho externo laranja/fogo
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(portalX, portalY + oy);
+        ctx.lineTo(trailEndX, portalY + oy);
+        ctx.stroke();
+
+        // Núcleo branco/ciano elétrico
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.95)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(portalX, portalY + oy);
+        ctx.lineTo(trailEndX, portalY + oy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Vórtice temporal neon no canto do ringue
+    drawTimePortalVortex(ctx, portalX, portalY, 46, elapsed, openFactor);
+
+    // DeLorean saindo do portal e liberando o Atari no centro do seu lado
+    if (t >= 0.14 && t <= 0.82) {
+      const carScale = Math.min(1.15, 0.45 + carT * 2.2);
+      drawRetroDeLorean(ctx, carX, portalY, fromLeft ? 0 : Math.PI, carScale, elapsed);
+    }
+
+    // Clarão de materialização do Atari no ringue (t ~ 0.52..0.76)
+    if (t >= 0.5 && t <= 0.78) {
+      const flashP = 1 - Math.abs((t - 0.58) / 0.2);
+      const flashAlpha = Math.max(0, Math.min(1, flashP));
+      ctx.save();
+      const fGrad = ctx.createRadialGradient(
+        fighter.x,
+        fighter.y,
+        4,
+        fighter.x,
+        fighter.y,
+        58
+      );
+      fGrad.addColorStop(0, `rgba(255, 255, 255, ${flashAlpha})`);
+      fGrad.addColorStop(0.45, `rgba(34, 211, 238, ${flashAlpha * 0.75})`);
+      fGrad.addColorStop(1, 'rgba(34, 211, 238, 0)');
+      ctx.fillStyle = fGrad;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, 58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Banner discreto "1980 TIME WARP!" durante a chegada
+    if (t > 0.08 && t < 0.88) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#67e8f9';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 3.5;
+      const label = '⚡ 1980 · TIME WARP! ⚡';
+      ctx.strokeText(label, fighter.x + dir * 8, fighter.y - 52);
+      ctx.fillText(label, fighter.x + dir * 8, fighter.y - 52);
+      ctx.restore();
+    }
+  }
+}
+
 export function renderGame(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -2786,8 +3136,21 @@ export function renderGame(
   }
 
   drawRing(ctx);
-  drawFighter(ctx, state.fighters[0], assets, state.fighters[1]);
-  drawFighter(ctx, state.fighters[1], assets, state.fighters[0]);
+  const introT =
+    state.introPortalTimer > 0 && state.introPortalDuration > 0
+      ? 1 - state.introPortalTimer / state.introPortalDuration
+      : 1;
+  const hideP1 = state.introPortalTimer > 0 && state.fighters[0].profile.id === 'atari' && introT < 0.56;
+  const hideP2 = state.introPortalTimer > 0 && state.fighters[1].profile.id === 'atari' && introT < 0.56;
+  if (!hideP1) {
+    drawFighter(ctx, state.fighters[0], assets, state.fighters[1]);
+  }
+  if (!hideP2) {
+    drawFighter(ctx, state.fighters[1], assets, state.fighters[0]);
+  }
+  if (state.introPortalTimer > 0) {
+    drawAtariRingEntrance(ctx, state);
+  }
   drawEffects(ctx, state);
   ctx.restore();
 
@@ -3017,6 +3380,13 @@ function createPreviewFighter(
     gloveScale: 1.0,
     dashVelocity: 0,
     specialRetreatDone: false,
+    isIntangible: false,
+    intangibleTimer: 0,
+    pingPongWindowTimer: 0,
+    pingPongWindowTotal: 0.35,
+    pingPongNextArm: null,
+    pingPongComboCount: 0,
+    pingPongMagnetY: null,
   };
 }
 
@@ -3141,11 +3511,12 @@ function drawPreviewPanel(
   const specialName = profile.special?.name || 'Super Soco Arcade';
   const specialColor = profile.special?.color || '#ffd166';
   if (profile.secondarySpecial) {
+    const secIcon = profile.id === 'crab' ? '🦀' : profile.id === 'atari' ? '🕹️' : '⚡';
     ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = specialColor;
     ctx.fillText(`⚡ Esp. 1: ${specialName}`, x + w / 2, y + 183);
     ctx.fillStyle = profile.secondarySpecial.color || '#2A9D8F';
-    ctx.fillText(`🦀 Esp. 2 (Trás+Esp.): ${profile.secondarySpecial.name}`, x + w / 2, y + 196);
+    ctx.fillText(`${secIcon} Esp. 2 (Trás+Esp.): ${profile.secondarySpecial.name}`, x + w / 2, y + 196);
   } else {
     ctx.font = '800 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = specialColor;
@@ -3576,9 +3947,15 @@ export function renderSelectScreen(
     const isP1 = i === selectState.p1Index;
     const isP2 = selectState.mode !== 'story' && i === selectState.p2Index;
     const isKonamiSecret = Boolean(profile.konamiUnlock);
+    const isPiSecret = Boolean(profile.piBackdoorUnlock);
 
     ctx.save();
-    if (isKonamiSecret) {
+    if (isPiSecret) {
+      const crtGrad = ctx.createLinearGradient(cx, cy, cx, cy + cardH);
+      crtGrad.addColorStop(0, '#040a07');
+      crtGrad.addColorStop(1, '#081b12');
+      ctx.fillStyle = crtGrad;
+    } else if (isKonamiSecret) {
       const cardGrad = ctx.createLinearGradient(cx, cy, cx, cy + cardH);
       cardGrad.addColorStop(0, '#0c3547');
       cardGrad.addColorStop(1, '#101d2e');
@@ -3595,12 +3972,17 @@ export function renderSelectScreen(
       ctx.lineWidth = 3;
       ctx.stroke();
     } else if (isP1) {
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = isPiSecret ? '#00FF88' : '#38bdf8';
       ctx.lineWidth = 2.6;
       ctx.stroke();
     } else if (isP2) {
-      ctx.strokeStyle = '#ff6b4a';
+      ctx.strokeStyle = isPiSecret ? '#00FF88' : '#ff6b4a';
       ctx.lineWidth = 2.6;
+      ctx.stroke();
+    } else if (isPiSecret) {
+      const crtPulse = 0.6 + Math.sin(selectState.animTime * 6.5) * 0.4;
+      ctx.strokeStyle = `rgba(0, 255, 136, ${crtPulse})`;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
     } else if (isKonamiSecret) {
       const shimmer = 0.65 + Math.sin(selectState.animTime * 6) * 0.35;
@@ -3613,8 +3995,18 @@ export function renderSelectScreen(
       ctx.stroke();
     }
 
-    // Selo "SECRETO" brilhante no topo do cartão do Crab, o Guaiamu
-    if (isKonamiSecret) {
+    // Selo "1980" CRT verde-neon para o Atari (backdoor π) ou "SECRETO" para o Crab
+    if (isPiSecret) {
+      ctx.fillStyle = '#00FF88';
+      ctx.beginPath();
+      ctx.roundRect(cx + cardW / 2 - 22, cy - 7, 44, 14, 4);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#031109';
+      ctx.fillText('1980', cx + cardW / 2, cy);
+    } else if (isKonamiSecret) {
       ctx.fillStyle = '#00B4D8';
       ctx.beginPath();
       ctx.roundRect(cx + cardW / 2 - 26, cy - 7, 52, 14, 5);
@@ -3851,6 +4243,72 @@ export function renderSelectScreen(
       ctx.fillStyle = '#90E0EF';
       ctx.fillText(
         'COSTA DA CAUCAIA  ·  GUAIAMU MARINHO ADICIONADO AO ELENCO SECRETO!',
+        WORLD_WIDTH / 2,
+        stripY + 68
+      );
+    }
+
+    ctx.restore();
+  }
+
+  // Símbolo π discreto no canto inferior direito (backdoor "The Net" 1995 — CTRL + SHIFT + Clique)
+  {
+    const pi = SELECT_PI_BACKDOOR_RECT;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 13px Georgia, "Times New Roman", serif';
+    ctx.fillStyle = 'rgba(134, 182, 156, 0.32)';
+    ctx.fillText('π', pi.x + pi.w / 2, pi.y + pi.h / 2);
+    ctx.restore();
+  }
+
+  // Flash + Banner de terminal CRT retrô ao acionar o Backdoor π (Atari desbloqueado!)
+  const atariBanner = selectState.atariUnlockBannerTimer ?? 0;
+  const atariFlash = selectState.atariUnlockFlashTimer ?? 0;
+  if (atariBanner > 0 || atariFlash > 0) {
+    ctx.save();
+
+    if (atariFlash > 0) {
+      const fAlpha = Math.min(0.8, (atariFlash / 0.55) * 0.8);
+      ctx.fillStyle = `rgba(0, 255, 136, ${fAlpha * 0.45})`;
+      ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+      // Scanlines de glitch verde-CRT
+      ctx.fillStyle = `rgba(0, 0, 0, ${fAlpha * 0.55})`;
+      for (let sy = 0; sy < WORLD_HEIGHT; sy += 6) {
+        ctx.fillRect(0, sy, WORLD_WIDTH, 2);
+      }
+    }
+
+    if (atariBanner > 0) {
+      const bAlpha = atariBanner < 0.4 ? atariBanner / 0.4 : 1;
+      ctx.globalAlpha = bAlpha;
+      const stripY = WORLD_HEIGHT / 2 - 48;
+      const stripH = 96;
+
+      ctx.fillStyle = 'rgba(3, 10, 6, 0.96)';
+      ctx.fillRect(0, stripY, WORLD_WIDTH, stripH);
+
+      // Scanlines sutis dentro do terminal
+      ctx.fillStyle = 'rgba(0, 255, 136, 0.08)';
+      for (let sy = stripY; sy < stripY + stripH; sy += 4) {
+        ctx.fillRect(0, sy, WORLD_WIDTH, 1);
+      }
+
+      ctx.fillStyle = '#00FF88';
+      ctx.fillRect(0, stripY, WORLD_WIDTH, 3);
+      ctx.fillRect(0, stripY + stripH - 3, WORLD_WIDTH, 3);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 21px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#00FF88';
+      ctx.fillText('π BACKDOOR ACESSADO: ATARI DESBLOQUEADO!', WORLD_WIDTH / 2, stripY + 36);
+
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#bbf7d0';
+      ctx.fillText(
+        '1980 (VIAGEM NO TEMPO)  ·  O CLÁSSICO MONOCROMÁTICO ENTROU NO ELENCO!',
         WORLD_WIDTH / 2,
         stripY + 68
       );
@@ -4680,8 +5138,20 @@ export function renderTournamentSetup(
       if (r.x + r.w < tLayout.viewportX - 8 || r.x > tLayout.viewportX + tLayout.viewportW + 8) continue;
       const isChosen = i === activeSlot.fighterIndex;
       ctx.save();
-      ctx.fillStyle = isChosen ? '#1d324d' : f.konamiUnlock ? '#0b2b3b' : '#111a26';
-      ctx.strokeStyle = isChosen ? '#ffd166' : f.konamiUnlock ? '#00B4D8' : '#253345';
+      ctx.fillStyle = isChosen
+        ? '#1d324d'
+        : f.piBackdoorUnlock
+          ? '#06150e'
+          : f.konamiUnlock
+            ? '#0b2b3b'
+            : '#111a26';
+      ctx.strokeStyle = isChosen
+        ? '#ffd166'
+        : f.piBackdoorUnlock
+          ? '#00FF88'
+          : f.konamiUnlock
+            ? '#00B4D8'
+            : '#253345';
       ctx.lineWidth = isChosen ? 2.2 : 1.2;
       ctx.beginPath();
       ctx.roundRect(r.x, r.y, r.w, r.h, 6);
@@ -6766,43 +7236,83 @@ export function renderStoryWorldMap(
     return Math.atan2(ty, tx);
   };
 
-  // Linha pontilhada vermelha/amarela traçada progressivamente atrás do aviãozinho
+  // Linha de trajetória: Portal Temporal + DeLorean (Atari 1980) ou Aviãozinho clássico
   const steps = Math.max(12, Math.floor(easedT * 48));
-  if (easedT > 0.01) {
-    ctx.save();
-    ctx.lineCap = 'round';
+  if (transition.isTimeTravel) {
+    // Portais temporais brilhantes na origem e no destino
+    const originOpen = rawT < 0.35 ? 1 : Math.max(0, 1 - (rawT - 0.35) * 3);
+    const destOpen = rawT > 0.65 ? Math.min(1, (rawT - 0.65) * 3.5) : 0.25;
+    drawTimePortalVortex(ctx, fromPx.x, fromPx.y, 32, story.animTime, originOpen);
+    drawTimePortalVortex(ctx, toPx.x, toPx.y, 36, story.animTime, destOpen);
 
-    // Borda amarela pontilhada
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 5.5;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(fromPx.x, fromPx.y);
-    for (let i = 1; i <= steps; i++) {
-      const pt = evalQuad((easedT * i) / steps);
-      ctx.lineTo(pt.x, pt.y);
-    }
-    ctx.stroke();
+    // Duas trilhas de fogo/luz neon seguindo o DeLorean
+    if (easedT > 0.01) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const offset of [-4, 4]) {
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const tStep = (easedT * i) / steps;
+          const pt = evalQuad(tStep);
+          const ang = evalQuadTangent(Math.min(0.99, tStep)) + Math.PI / 2;
+          const ox = Math.cos(ang) * offset;
+          const oy = Math.sin(ang) * offset;
+          if (i === 0) ctx.moveTo(pt.x + ox, pt.y + oy);
+          else ctx.lineTo(pt.x + ox, pt.y + oy);
+        }
+        ctx.stroke();
 
-    // Miolo vermelho pontilhado
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 2.6;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(fromPx.x, fromPx.y);
-    for (let i = 1; i <= steps; i++) {
-      const pt = evalQuad((easedT * i) / steps);
-      ctx.lineTo(pt.x, pt.y);
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.92)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.stroke();
-    ctx.restore();
+
+    const carPos = evalQuad(easedT);
+    const carAngle = evalQuadTangent(Math.min(0.99, easedT));
+    const carScale = 0.72 + Math.sin(easedT * Math.PI) * 0.22;
+    drawRetroDeLorean(ctx, carPos.x, carPos.y, carAngle, carScale, story.animTime);
+  } else {
+    // Linha pontilhada vermelha/amarela traçada progressivamente atrás do aviãozinho
+    if (easedT > 0.01) {
+      ctx.save();
+      ctx.lineCap = 'round';
+
+      // Borda amarela pontilhada
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 5.5;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(fromPx.x, fromPx.y);
+      for (let i = 1; i <= steps; i++) {
+        const pt = evalQuad((easedT * i) / steps);
+        ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+
+      // Miolo vermelho pontilhado
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(fromPx.x, fromPx.y);
+      for (let i = 1; i <= steps; i++) {
+        const pt = evalQuad((easedT * i) / steps);
+        ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Aviãozinho monomotor
+    const planePos = evalQuad(easedT);
+    const planeAngle = evalQuadTangent(Math.min(0.99, easedT));
+    const altitude = Math.sin(easedT * Math.PI);
+    drawArcadeAirplane(ctx, planePos.x, planePos.y, planeAngle, altitude, story.animTime);
   }
-
-  // Aviãozinho monomotor
-  const planePos = evalQuad(easedT);
-  const planeAngle = evalQuadTangent(Math.min(0.99, easedT));
-  const altitude = Math.sin(easedT * Math.PI);
-  drawArcadeAirplane(ctx, planePos.x, planePos.y, planeAngle, altitude, story.animTime);
 
   // 5. Flash dramático e banner de abertura do Portal do Underworld
   if (transition.portalIntro && transition.elapsed < 1.55) {

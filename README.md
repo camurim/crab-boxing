@@ -51,6 +51,7 @@ O elenco é configurado em [`public/assets/fighters.json`](public/assets/fighter
 | **Papai** | `Gambiarra` | Manga verde-petróleo, luva ciano (`0.86x`) | **Soco da Gambiarra** | Finta engenhosa + mola giratória (`trickster`) | 9 pts |
 | **Juju** | `Riqueza` | Manga branca, punho dourado, luva rosa (`0.85x`) | **Soco da Riqueza** | Aura dourada e chuva de moedas douradas giratórias (`coin_shower`) | 9 pts |
 | **Denilson** | `Peso Pesado / Baterista` | Braço musculoso, munhequeira preta, luva azul-royal (`1.22x`) | **Soco das Baquetas** | Virada dupla de bateria com notas musicais e baquetas giratórias (`drumstick_melody`) | 10 pts |
+| **Atari** *(Secreto — Backdoor `π`)* | `O Clássico de 1980` | Braços e luvas 100% preto monocromático (`classic_monochrome`, `1.0x`) + entrada DeLorean | **Glitch** / **Ping Pong** | Glitch: 1.5s intangível + falha de cartucho (`atari_glitch`) · Ping Pong (Trás+Esp.): combo alternado 3–5x com magnetismo Y (`atari_ping_pong`) | 8 / 12 pts |
 | **Sparring** | `Genérico` | Braço clássico, luva azul-clara (`1.0x`, 100% vetorial) | **Super Soco Arcade** | Explosão clássica arcade (`classic_burst`) | 8 pts |
 
 > **Como adicionar ou editar personagens:** basta editar `public/assets/fighters.json` e colocar os sprites opcionais em `public/heads/<id>_topdown.png`, `<id>_hit.png`, `<id>_select.png` e `<id>_hud.png`. Caso alguma imagem não exista, o jogo reutiliza `headNormal` ou desenha automaticamente o placeholder vetorial (`"mustache"`, `"headband"`, `"wild_beard"` ou `"classic"`).

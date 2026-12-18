@@ -190,6 +190,43 @@ export class ArcadeAudio {
     }
   }
 
+  /** Varredura rápida de frequência estilo sci-fi anos 80 (Portal Temporal / DeLorean do Atari). */
+  public playTimeWarp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Abertura elétrica do vórtice (ruído filtrado em banda estreita)
+    this.filteredNoise(ctx, now, 0.35, 'bandpass', 1400, 2.2, 0.16);
+    this.filteredNoise(ctx, now + 0.38, 0.28, 'highpass', 2400, 1.4, 0.12);
+
+    // Varredura ascendente rápida (88 MPH — Capacitor de Fluxo)
+    this.tone(ctx, now, 110, 1760, 0.55, 'sawtooth', 0.13);
+    this.tone(ctx, now + 0.04, 220, 2640, 0.52, 'sine', 0.12);
+    this.tone(ctx, now + 0.12, 440, 3520, 0.44, 'triangle', 0.09);
+
+    // Clarão de materialização + fechamento descendente do portal
+    this.tone(ctx, now + 0.56, 1760, 160, 0.42, 'sine', 0.14);
+    this.tone(ctx, now + 0.58, 880, 95, 0.38, 'square', 0.07);
+    this.filteredNoise(ctx, now + 0.62, 0.25, 'lowpass', 780, 1.0, 0.18);
+  }
+
+  /** Arpejo ascendente curto em onda quadrada 8-bit (easter egg / backdoor π do Atari 2600). */
+  public playAtariBackdoorUnlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Sequência nostálgica de power-up 8-bit em onda quadrada (C5 → E5 → G5 → C6 → E6 → G6 → C7)
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0];
+    for (let i = 0; i < notes.length; i++) {
+      const t = now + i * 0.055;
+      const dur = i === notes.length - 1 ? 0.26 : 0.05;
+      this.tone(ctx, t, notes[i], notes[i], dur, 'square', i === notes.length - 1 ? 0.14 : 0.11);
+    }
+    // Leve chiado de terminal CRT
+    this.filteredNoise(ctx, now, 0.08, 'highpass', 2400, 1.8, 0.07);
+  }
+
   public playUiMove(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -413,6 +450,9 @@ export class ArcadeAudio {
         case 'special_hit':
           this.playSpecialHit(ctx);
           break;
+        case 'ping_pong_hit':
+          this.playPingPongHit(ctx, ev.comboCount);
+          break;
         case 'ko':
           this.playKoBellSequence();
           break;
@@ -420,6 +460,22 @@ export class ArcadeAudio {
           this.playBell();
           break;
       }
+    }
+  }
+
+  /** Som clássico e seco de beep-boop do Atari 2600 ficando mais agudo a cada acerto consecutivo do Ping Pong. */
+  private playPingPongHit(ctx: AudioContext, comboCount: number): void {
+    const now = ctx.currentTime;
+    const scaleFreqs = [440, 523.25, 622.25, 739.99, 880];
+    const idx = Math.max(0, Math.min(scaleFreqs.length - 1, comboCount - 1));
+    const baseFreq = scaleFreqs[idx];
+    // Impacto 8-bit seco (onda quadrada pura)
+    this.tone(ctx, now, baseFreq, baseFreq, 0.075, 'square', 0.16);
+    this.tone(ctx, now + 0.065, baseFreq * (comboCount % 2 === 1 ? 1.25 : 0.8), baseFreq * (comboCount % 2 === 1 ? 1.25 : 0.8), 0.065, 'square', 0.11);
+    this.filteredNoise(ctx, now, 0.035, 'highpass', 2200, 1.8, 0.14);
+    if (comboCount >= 5) {
+      // Estouro retrô no 5º golpe finalizador
+      this.tone(ctx, now + 0.05, 1174.66, 220, 0.22, 'square', 0.14);
     }
   }
 
@@ -460,6 +516,23 @@ export class ArcadeAudio {
         // Zoom de alta velocidade
         this.tone(ctx, now, 320, 1280, 0.18, 'triangle', 0.14);
         this.filteredNoise(ctx, now + 0.04, 0.22, 'highpass', 1100, 1.0, 0.16);
+        break;
+      }
+      case 'atari_glitch': {
+        // Ruído digital cortado / som de travamento de cartucho 8-bit ("bzzzt-blip-krrt")
+        const steps = [190, 1480, 95, 2240, 140, 1760, 82];
+        for (let i = 0; i < steps.length; i++) {
+          const t = now + i * 0.045;
+          this.tone(ctx, t, steps[i], steps[i] * (i % 2 === 0 ? 0.55 : 1.35), 0.038, 'square', 0.13);
+        }
+        this.filteredNoise(ctx, now, 0.12, 'bandpass', 1800, 3.0, 0.2);
+        this.filteredNoise(ctx, now + 0.16, 0.16, 'highpass', 2200, 2.2, 0.18);
+        break;
+      }
+      case 'atari_ping_pong': {
+        // Beep-boop seco clássico do Atari 2600 ao iniciar o Ping Pong
+        this.tone(ctx, now, 440, 440, 0.06, 'square', 0.14);
+        this.tone(ctx, now + 0.08, 660, 660, 0.07, 'square', 0.14);
         break;
       }
       case 'tidal_wave': {
