@@ -18,6 +18,7 @@ export const DEFAULT_CHANGELOG: ChangelogData = {
       date: '2026-12',
       title: 'Counter Hit, Tela Pós-Luta SF2 & Modo História',
       highlights: [
+        'Novo lutador jogável: Cadu (O Palhaço), direto de Funland no Mapa-Múndi, com o especial Soco 67 (farmando aura + golpe em zigue-zague com confete e buzina de palhaço) e rivalidade secreta contra o Bigode!',
         'Novo lutador jogável: All-Z (O Fotógrafo), de A Pequena Aldeia no Mapa-Múndi, com o especial Soco Fotográfico (enquadramento de câmera [REC], flash ofuscante e clique de obturador)!',
         'Novo lutador jogável: Gabiru (O Esquecido), de A Pequena Aldeia no Mapa-Múndi, com o especial Soco Ritalina (balõezinhos "?" seguidos de investida veloz em hiperfoco)!',
         'Novo lutador jogável: Xiney (O Carcará Sanguinolento), direto da nova localidade Vish! no Mapa-Múndi, com o especial Soco do Grau (empinada, respingos carmesim e acelerada de moto)!',

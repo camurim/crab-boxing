@@ -1503,6 +1503,88 @@ function drawSpecialAuraEffect(
       break;
     }
 
+    case 'aura_67_chaos': {
+      // Cadu ("Soco 67"):
+      // Fase 1 (~0.20s): "Farmando Aura" — aura multicolorida/magenta giratória + números "67" flutuando + confete
+      // Fase 2 (>=0.20s): golpe rápido em zigue-zague/mola com rastro de confete e "67" estourando na luva
+      const spin = now * 0.012;
+      const chaosColors = ['#EC4899', '#FACC15', '#38BDF8', '#A855F7', '#4ADE80'];
+
+      // Aura multicolorida/magenta giratória ao redor do Cadu
+      const auraR = VISUAL_HEAD_RADIUS + 26 + ext * 16;
+      const auraGrad = ctx.createRadialGradient(
+        fighter.x,
+        fighter.y,
+        VISUAL_HEAD_RADIUS * 0.4,
+        fighter.x,
+        fighter.y,
+        auraR
+      );
+      auraGrad.addColorStop(0, 'rgba(236, 72, 153, 0.45)');
+      auraGrad.addColorStop(0.55, 'rgba(168, 85, 247, 0.3)');
+      auraGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, auraR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Arcos multicoloridos girando
+      for (let i = 0; i < 4; i++) {
+        const startA = spin + (i * Math.PI) / 2;
+        ctx.strokeStyle = chaosColors[i % chaosColors.length];
+        ctx.lineWidth = 4;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 14 + (i % 2) * 6, startA, startA + 1.05);
+        ctx.stroke();
+      }
+
+      if (fighter.punch.elapsed < 0.2) {
+        // Fase 1: Números "67" flutuando para cima (farmando aura!)
+        const p = fighter.punch.elapsed / 0.2;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        for (let k = 0; k < 3; k++) {
+          const ox = (k - 1) * 26;
+          const oy = -VISUAL_HEAD_RADIUS - 10 - p * 22 - (k % 2) * 9;
+          ctx.fillStyle = '#090e14';
+          ctx.fillText('67', fighter.x + ox + 1.5, fighter.y + oy + 1.5);
+          ctx.fillStyle = chaosColors[k];
+          ctx.fillText('67', fighter.x + ox, fighter.y + oy);
+        }
+      } else {
+        // Fase 2: Rastro caótico em zigue-zague/mola do corpo até a luva
+        const startX = fighter.x + f * 16;
+        const startY = fighter.y;
+        const segs = 7;
+        ctx.strokeStyle = '#EC4899';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        for (let s = 1; s < segs; s++) {
+          const t = s / segs;
+          const lx = startX + (glovePos.x - startX) * t;
+          const ly = startY + (glovePos.y - startY) * t + (s % 2 === 0 ? -12 : 12);
+          ctx.lineTo(lx, ly);
+        }
+        ctx.lineTo(glovePos.x, glovePos.y);
+        ctx.stroke();
+
+        // Estouro "67" brilhante na ponta da luva
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = '#090e14';
+        ctx.fillText('67', glovePos.x + 1.5, glovePos.y - 16.5);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillText('67', glovePos.x, glovePos.y - 18);
+      }
+      break;
+    }
+
     case 'camera_flash_punch': {
       // All-Z ("Soco Fotográfico"):
       // Fase 1 (~0.15s): moldura de visor de câmera "[   ]" + ponto vermelho REC enquadrando o rosto/nariz do oponente
@@ -2100,6 +2182,36 @@ function drawFighter(
     ctx.rotate(tiltAngle);
     ctx.scale(wheelieScale, wheelieScale);
     ctx.translate(-fighter.x, -fighter.y);
+  }
+
+  // Easter egg de rivalidade (Cadu vs Bigode): ícone cômico de susto "!" e gotinha de suor acima da cabeça
+  if (fighter.fearTimer > 0) {
+    const bob = Math.sin(performance.now() * 0.022) * 3.5;
+    const fx = fighter.x;
+    const fy = fighter.y - VISUAL_HEAD_RADIUS - 18 + bob;
+    ctx.save();
+    // Exclamação vermelha "!"
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#090e14';
+    ctx.strokeText('!', fx - 10, fy);
+    ctx.fillStyle = '#EF4444';
+    ctx.fillText('!', fx - 10, fy);
+
+    // Gotinha de suor azul cômica
+    ctx.fillStyle = '#38BDF8';
+    ctx.strokeStyle = '#090e14';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(fx + 10, fy - 9);
+    ctx.quadraticCurveTo(fx + 17, fy + 2, fx + 10, fy + 8);
+    ctx.quadraticCurveTo(fx + 3, fy + 2, fx + 10, fy - 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Aura pulsante ao redor das luvas quando o Especial está PRONTO (100%)
@@ -2878,6 +2990,7 @@ function createPreviewFighter(
     stunTimer: 0,
     counterStunTimer: 0,
     hitFlashTimer: 0,
+    fearTimer: 0,
     knockbackVx: 0,
     knockbackVy: 0,
     punchCooldownTimer: 0,
@@ -5816,6 +5929,34 @@ export function renderPostFightScreen(
         facing: -1,
       }
     );
+
+    // Easter egg pós-luta (Cadu derrotou Bigode): exclamação de susto "!" + gotinha de suor no retrato do Bigode
+    if (winnerStats.fighterId === 'cadu' && loserStats.fighterId === 'bigode') {
+      const bob = Math.sin(postFight.animTime * 8) * 3;
+      const sx = loseX + (loseW + losePortraitSize) / 2 - 14;
+      const sy = loseY + 34 + bob;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#090e14';
+      ctx.strokeText('!', sx - 12, sy);
+      ctx.fillStyle = '#EF4444';
+      ctx.fillText('!', sx - 12, sy);
+
+      ctx.fillStyle = '#38BDF8';
+      ctx.strokeStyle = '#090e14';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(sx + 6, sy - 9);
+      ctx.quadraticCurveTo(sx + 13, sy + 2, sx + 6, sy + 8);
+      ctx.quadraticCurveTo(sx - 1, sy + 2, sx + 6, sy - 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#fca5a5';

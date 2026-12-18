@@ -482,6 +482,21 @@ export class ArcadeAudio {
         this.tone(ctx, now + 0.38, 220, 68, 0.16, 'triangle', 0.24);
         break;
       }
+      case 'aura_67_chaos': {
+        // Cadu ("Soco 67"): buzina de palhaço (honk-honk!) + whoosh ascendente de aura + estalo de confete
+        // 1. Honk-honk cômico de palhaço (0.00s e 0.11s)
+        this.tone(ctx, now, 370, 345, 0.085, 'sawtooth', 0.14);
+        this.tone(ctx, now, 555, 515, 0.085, 'square', 0.08);
+        this.tone(ctx, now + 0.11, 440, 410, 0.095, 'sawtooth', 0.15);
+        this.tone(ctx, now + 0.11, 660, 615, 0.095, 'square', 0.085);
+        // 2. Whoosh brilhante ascendente ("farmando aura")
+        this.tone(ctx, now + 0.18, 480, 1520, 0.2, 'triangle', 0.13);
+        this.filteredNoise(ctx, now + 0.18, 0.18, 'bandpass', 1350, 1.1, 0.14);
+        // 3. Estalo colorido de confete no acerto
+        this.filteredNoise(ctx, now + 0.32, 0.08, 'highpass', 1800, 1.0, 0.24);
+        this.tone(ctx, now + 0.32, 260, 78, 0.12, 'triangle', 0.2);
+        break;
+      }
       case 'camera_flash_punch': {
         // All-Z ("Soco Fotográfico"): bipe rápido de foco automático (bip-bip) + clique de obturador (tchik!) + flash
         // 1. Autofoco (bip-bip agudo)

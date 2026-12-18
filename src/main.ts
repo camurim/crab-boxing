@@ -296,6 +296,8 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     typeof obj.name === 'string' &&
     isOptionalString(obj.tagline) &&
     isOptionalBoolean(obj.secret) &&
+    isOptionalString(obj.nemesisId) &&
+    isOptionalStringArray(obj.nemesisWinQuotes) &&
     isOptionalBoolean(obj.konamiUnlock) &&
     isOptionalBoolean(obj.unlockable) &&
     isOptionalString(obj.countryName) &&
@@ -1149,7 +1151,8 @@ function bootstrap(): void {
     const winnerId = state.winnerId;
     const winReason = state.winReason ?? (state.status === 'ko' ? 'ko' : winnerId === 0 ? 'draw' : 'points');
     const winnerProfile = winnerId === 2 ? f2.profile : f1.profile;
-    const quotes = getFighterWinQuotes(winnerProfile);
+    const loserProfile = winnerId === 2 ? f1.profile : f2.profile;
+    const quotes = getFighterWinQuotes(winnerProfile, winnerId === 0 ? undefined : loserProfile.id);
     const quote = quotes[Math.floor(Math.random() * quotes.length)] ?? DEFAULT_WIN_QUOTES[0];
 
     let p1Label = 'P1';

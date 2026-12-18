@@ -70,6 +70,7 @@ export type SpecialEffectType =
   | 'grau_blood_strike'
   | 'ritalina_focus_rush'
   | 'camera_flash_punch'
+  | 'aura_67_chaos'
   | 'tidal_wave'
   | 'crab_stealth'
   | 'comeback_uppercut'
@@ -128,6 +129,7 @@ export interface FighterProfile {
   nickname?: string;
   styleTag?: string;
   secret?: boolean;
+  nemesisId?: string;
   konamiUnlock?: boolean;
   unlockable?: boolean;
   countryName?: string;
@@ -140,6 +142,7 @@ export interface FighterProfile {
   headLose?: string;
   armSprite?: string;
   winQuotes?: string[];
+  nemesisWinQuotes?: string[];
   visualStyle: VisualStyle;
   stats?: FighterStats;
   special: SpecialConfig;
@@ -154,7 +157,18 @@ export function getFighterStats(profile: FighterProfile): Required<FighterStats>
   };
 }
 
-export function getFighterWinQuotes(profile: FighterProfile): readonly string[] {
+export function getFighterWinQuotes(
+  profile: FighterProfile,
+  opponentId?: string
+): readonly string[] {
+  if (
+    opponentId &&
+    profile.nemesisId === opponentId &&
+    profile.nemesisWinQuotes &&
+    profile.nemesisWinQuotes.length > 0
+  ) {
+    return profile.nemesisWinQuotes;
+  }
   if (profile.winQuotes && profile.winQuotes.length > 0) {
     return profile.winQuotes;
   }
@@ -559,6 +573,49 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
     },
   },
   {
+    id: 'cadu',
+    name: 'Cadu',
+    tagline: 'O Palhaço',
+    nickname: 'O Palhaço',
+    styleTag: 'Palhaço Caótico / Nêmesis do Bigode',
+    secret: false,
+    nemesisId: 'bigode',
+    countryName: 'Funland',
+    mapCoords: { x: 0.88, y: 0.5 },
+    headNormal: 'heads/cadu_topdown.png',
+    headHit: 'heads/cadu_hit.png',
+    headSelect: 'heads/cadu_select.png',
+    headHud: 'heads/cadu_hud.png',
+    headWin: 'heads/cadu_win.png',
+    headLose: 'heads/cadu_lose.png',
+    winQuotes: [
+      'Perdeu a graça? Relaxa, eu tenho mais trocadilho!',
+      '67 na tela, aura no talo e nocaute no salão!',
+      'O circo pegou fogo e você ficou só olhando!',
+    ],
+    nemesisWinQuotes: [
+      'Buh!! Calma, Bigode, é só maquiagem... ou não!',
+      'O Bigodestão inteiro tremeu pro nariz vermelho!',
+      'Não chora não, Bigode, toma aqui um balãozinho de nocaute!',
+    ],
+    visualStyle: {
+      skinColor: '#E8B18B',
+      hairColor: '#3D2B1F',
+      headPlaceholder: 'classic',
+      armType: 'sleeve',
+      armColor: '#FACC15',
+      gloveColor: '#EF4444',
+      wristbandColor: '#7C3AED',
+      armScale: 1.06,
+    },
+    special: {
+      name: 'Soco 67',
+      effectType: 'aura_67_chaos',
+      color: '#EC4899',
+      damagePoints: 10,
+    },
+  },
+  {
     id: 'crab',
     name: 'Crab, o Guaiamu',
     tagline: 'SECRETO / Guaiamu Marinho',
@@ -810,6 +867,8 @@ export interface Fighter {
   stunTimer: number;
   counterStunTimer: number;
   hitFlashTimer: number;
+  /** Easter egg de susto/suor (ex.: Bigode enfrentando seu nêmesis Cadu). */
+  fearTimer: number;
   knockbackVx: number;
   knockbackVy: number;
   punchCooldownTimer: number;
@@ -967,6 +1026,7 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     stunTimer: 0,
     counterStunTimer: 0,
     hitFlashTimer: 0,
+    fearTimer: 0,
     knockbackVx: 0,
     knockbackVy: 0,
     punchCooldownTimer: 0,
@@ -1350,6 +1410,33 @@ function spawnSpecialParticles(
         shape: i % 2 === 0 ? 'star' : 'dot',
         elapsed: 0,
         duration: 0.4 + Math.random() * 0.22,
+      });
+    }
+    return;
+  }
+
+  if (effectType === 'aura_67_chaos') {
+    // Explosão caótica de confete circense + números "67" + estrelas (Cadu - Soco 67)
+    const palette = ['#EC4899', '#FACC15', '#38BDF8', '#4ADE80', '#A855F7'];
+    for (let i = 0; i < 22; i++) {
+      const spread = (Math.random() - 0.5) * Math.PI * 1.75;
+      const angle = (dirX > 0 ? 0 : Math.PI) + spread;
+      const speed = 120 + Math.random() * 230;
+      const is67 = i % 4 === 0;
+      const isStar = !is67 && i % 3 === 0;
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 16,
+        y: y + (Math.random() - 0.5) * 16,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 35,
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (is67 ? 2.5 : 11),
+        size: is67 ? 13 : isStar ? 8 : 5.5,
+        color: palette[i % palette.length],
+        shape: is67 ? 'note' : isStar ? 'star' : 'bill',
+        glyph: is67 ? '67' : undefined,
+        elapsed: 0,
+        duration: 0.5 + Math.random() * 0.3,
       });
     }
     return;
@@ -1847,11 +1934,21 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         special.effectType === 'crimson_vortex' ||
         special.effectType === 'grau_blood_strike' ||
         special.effectType === 'ritalina_focus_rush' ||
-        special.effectType === 'camera_flash_punch'
+        special.effectType === 'camera_flash_punch' ||
+        special.effectType === 'aura_67_chaos'
           ? FIGHTER_CONSTANTS.roarHeavyKnockbackSpeed
           : FIGHTER_CONSTANTS.specialKnockbackSpeed;
       defender.knockbackVx = attacker.facing * knockSpeed;
       defender.knockbackVy = (defender.y - attacker.y) * 1.8;
+
+      // Easter egg de rivalidade: Bigode entra em pânico cômico ao levar o Soco 67 do Cadu!
+      if (
+        special.effectType === 'aura_67_chaos' &&
+        attacker.profile.id === 'cadu' &&
+        defender.profile.id === 'bigode'
+      ) {
+        defender.fearTimer = 1.9;
+      }
 
       // Murim ("dash_retreat"): ao acertar, já dispara a fuga pra trás imediatamente
       if (special.effectType === 'dash_retreat' && !attacker.specialRetreatDone) {
@@ -1905,7 +2002,8 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
                 special.effectType === 'crimson_vortex' ||
                 special.effectType === 'grau_blood_strike' ||
                 special.effectType === 'ritalina_focus_rush' ||
-                special.effectType === 'camera_flash_punch'
+                special.effectType === 'camera_flash_punch' ||
+                special.effectType === 'aura_67_chaos'
               ? 46
               : 38,
         elapsed: 0,
@@ -2136,6 +2234,9 @@ function stepFighter(
   if (fighter.hitFlashTimer > 0) {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
   }
+  if (fighter.fearTimer > 0) {
+    fighter.fearTimer = Math.max(0, fighter.fearTimer - dt);
+  }
   if (fighter.punchCooldownTimer > 0) {
     fighter.punchCooldownTimer = Math.max(0, fighter.punchCooldownTimer - dt);
   }
@@ -2252,6 +2353,32 @@ function stepFighter(
           specialOwnerId: fighter.id,
         });
       }
+    }
+
+    // Cadu ("aura_67_chaos"): farma aura com números "67" e confete durante o especial (limpo no cancelSpecial)
+    if (
+      fighter.specialActive &&
+      fighter.stunTimer <= 0 &&
+      fighter.profile.special?.effectType === 'aura_67_chaos' &&
+      Math.random() < 0.35
+    ) {
+      const palette = ['#EC4899', '#FACC15', '#38BDF8', '#4ADE80', '#A855F7'];
+      const is67 = Math.random() < 0.45;
+      state.particles.push({
+        x: fighter.x + (Math.random() - 0.5) * 52,
+        y: fighter.y + (Math.random() - 0.5) * 30,
+        vx: (Math.random() - 0.5) * 45,
+        vy: -(75 + Math.random() * 65),
+        rotation: (Math.random() - 0.5) * 0.4,
+        spin: is67 ? 0 : (Math.random() - 0.5) * 10,
+        size: is67 ? 12 : 6,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        shape: is67 ? 'note' : 'bill',
+        glyph: is67 ? '67' : undefined,
+        elapsed: 0,
+        duration: 0.42 + Math.random() * 0.18,
+        specialOwnerId: fighter.id,
+      });
     }
 
     // All-Z ("camera_flash_punch"): dispara rajada de brilhos/lentes ao acionar o flash em 0.15s

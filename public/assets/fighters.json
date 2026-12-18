@@ -385,6 +385,49 @@
     }
   },
   {
+    "id": "cadu",
+    "name": "Cadu",
+    "tagline": "O Palhaço",
+    "nickname": "O Palhaço",
+    "styleTag": "Palhaço Caótico / Nêmesis do Bigode",
+    "secret": false,
+    "nemesisId": "bigode",
+    "countryName": "Funland",
+    "mapCoords": { "x": 0.88, "y": 0.50 },
+    "headNormal": "heads/cadu_topdown.png",
+    "headHit": "heads/cadu_hit.png",
+    "headSelect": "heads/cadu_select.png",
+    "headHud": "heads/cadu_hud.png",
+    "headWin": "heads/cadu_win.png",
+    "headLose": "heads/cadu_lose.png",
+    "winQuotes": [
+      "Perdeu a graça? Relaxa, eu tenho mais trocadilho!",
+      "67 na tela, aura no talo e nocaute no salão!",
+      "O circo pegou fogo e você ficou só olhando!"
+    ],
+    "nemesisWinQuotes": [
+      "Buh!! Calma, Bigode, é só maquiagem... ou não!",
+      "O Bigodestão inteiro tremeu pro nariz vermelho!",
+      "Não chora não, Bigode, toma aqui um balãozinho de nocaute!"
+    ],
+    "visualStyle": {
+      "skinColor": "#E8B18B",
+      "hairColor": "#3D2B1F",
+      "headPlaceholder": "classic",
+      "armType": "sleeve",
+      "armColor": "#FACC15",
+      "gloveColor": "#EF4444",
+      "wristbandColor": "#7C3AED",
+      "armScale": 1.06
+    },
+    "special": {
+      "name": "Soco 67",
+      "effectType": "aura_67_chaos",
+      "color": "#EC4899",
+      "damagePoints": 10
+    }
+  },
+  {
     "id": "crab",
     "name": "Crab, o Guaiamu",
     "tagline": "SECRETO / Guaiamu Marinho",
