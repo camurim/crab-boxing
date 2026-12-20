@@ -4,7 +4,10 @@
     "name": "Bigode",
     "tagline": "Clássico",
     "countryName": "Bigodestão",
-    "mapCoords": { "x": 0.18, "y": 0.34 },
+    "mapCoords": {
+      "x": 0.18,
+      "y": 0.34
+    },
     "headNormal": "heads/bigode_topdown.png",
     "headHit": "heads/bigode_hit.png",
     "headSelect": "heads/bigode_select.png",
@@ -27,6 +30,18 @@
         ],
         "loseQuotes": [
           "Socorro! Alguém tira esse palhaço daqui!!"
+        ]
+      },
+      "nando": {
+        "introReaction": "anger",
+        "introDuration": 2.2,
+        "introTag": "LÁ VEM MAIS BULING!",
+        "winQuotes": [
+          "Chapeu de bulinador é cascudo!",
+          "Toma essa porrada de quem não aguentou buling!"
+        ],
+        "loseQuotes": [
+          "Vou ter que aguentar mais buing..."
         ]
       }
     },
@@ -52,7 +67,10 @@
     "name": "Teté",
     "tagline": "Marombado",
     "countryName": "Bombalândia",
-    "mapCoords": { "x": 0.39, "y": 0.49 },
+    "mapCoords": {
+      "x": 0.39,
+      "y": 0.49
+    },
     "headNormal": "heads/tete_topdown.png",
     "headHit": "heads/tete_hit.png",
     "headSelect": "heads/tete_select.png",
@@ -87,7 +105,10 @@
     "name": "Momó",
     "tagline": "Peludo",
     "countryName": "Deserto do Mormaço",
-    "mapCoords": { "x": 0.79, "y": 0.34 },
+    "mapCoords": {
+      "x": 0.79,
+      "y": 0.34
+    },
     "headNormal": "heads/momo_topdown.png",
     "headHit": "heads/momo_hit.png",
     "headSelect": "heads/momo_select.png",
@@ -132,7 +153,10 @@
     "name": "Nando",
     "tagline": "Chefe",
     "countryName": "Holly Land",
-    "mapCoords": { "x": 0.58, "y": 0.36 },
+    "mapCoords": {
+      "x": 0.58,
+      "y": 0.36
+    },
     "headNormal": "heads/nando_topdown.png",
     "headHit": "heads/nando_hit.png",
     "headSelect": "heads/nando_select.png",
@@ -166,7 +190,10 @@
     "name": "Murim",
     "tagline": "Monstro",
     "countryName": "Marapongalândia",
-    "mapCoords": { "x": 0.20, "y": 0.72 },
+    "mapCoords": {
+      "x": 0.20,
+      "y": 0.72
+    },
     "headNormal": "heads/murim_topdown.png",
     "headHit": "heads/murim_hit.png",
     "headSelect": "heads/murim_select.png",
@@ -200,7 +227,10 @@
     "name": "Papai",
     "tagline": "Gambiarra",
     "countryName": "Condado da Caucaia",
-    "mapCoords": { "x": 0.56, "y": 0.68 },
+    "mapCoords": {
+      "x": 0.56,
+      "y": 0.68
+    },
     "headNormal": "heads/papai_topdown.png",
     "headHit": "heads/papai_hit.png",
     "headSelect": "heads/papai_select.png",
@@ -234,7 +264,10 @@
     "name": "Juju",
     "tagline": "Riqueza",
     "countryName": "Ducado Chique",
-    "mapCoords": { "x": 0.80, "y": 0.62 },
+    "mapCoords": {
+      "x": 0.80,
+      "y": 0.62
+    },
     "headNormal": "heads/juju_topdown.png",
     "headHit": "heads/juju_hit.png",
     "headSelect": "heads/juju_select.png",
@@ -281,7 +314,10 @@
     "tagline": "Peso Pesado / Baterista",
     "secret": false,
     "countryName": "Holly Land",
-    "mapCoords": { "x": 0.60, "y": 0.38 },
+    "mapCoords": {
+      "x": 0.60,
+      "y": 0.38
+    },
     "headNormal": "heads/denilson_topdown.png",
     "headHit": "heads/denilson_hit.png",
     "headSelect": "heads/denilson_select.png",
@@ -318,7 +354,10 @@
     "styleTag": "Moto / Carcará Sanguinolento",
     "secret": false,
     "countryName": "Vish!",
-    "mapCoords": { "x": 0.31, "y": 0.72 },
+    "mapCoords": {
+      "x": 0.31,
+      "y": 0.72
+    },
     "headNormal": "heads/xiney_topdown.png",
     "headHit": "heads/xiney_hit.png",
     "headSelect": "heads/xiney_select.png",
@@ -355,7 +394,10 @@
     "styleTag": "O Esquecido / TDAH Turbo",
     "secret": false,
     "countryName": "A Pequena Aldeia",
-    "mapCoords": { "x": 0.64, "y": 0.77 },
+    "mapCoords": {
+      "x": 0.64,
+      "y": 0.77
+    },
     "headNormal": "heads/gabiru_topdown.png",
     "headHit": "heads/gabiru_hit.png",
     "headSelect": "heads/gabiru_select.png",
@@ -392,7 +434,10 @@
     "styleTag": "O Fotógrafo / Nerd",
     "secret": false,
     "countryName": "A Pequena Aldeia",
-    "mapCoords": { "x": 0.66, "y": 0.75 },
+    "mapCoords": {
+      "x": 0.66,
+      "y": 0.75
+    },
     "headNormal": "heads/allz_topdown.png",
     "headHit": "heads/allz_hit.png",
     "headSelect": "heads/allz_select.png",
@@ -430,7 +475,10 @@
     "secret": false,
     "nemesisId": "bigode",
     "countryName": "Funland",
-    "mapCoords": { "x": 0.88, "y": 0.50 },
+    "mapCoords": {
+      "x": 0.88,
+      "y": 0.50
+    },
     "headNormal": "heads/cadu_topdown.png",
     "headHit": "heads/cadu_hit.png",
     "headSelect": "heads/cadu_select.png",
@@ -472,7 +520,10 @@
     "konamiUnlock": true,
     "unlockable": true,
     "countryName": "Costa da Caucaia",
-    "mapCoords": { "x": 0.61, "y": 0.72 },
+    "mapCoords": {
+      "x": 0.61,
+      "y": 0.72
+    },
     "headNormal": "heads/crab_topdown.png",
     "headHit": "heads/crab_hit.png",
     "headSelect": "heads/crab_select.png",
@@ -522,7 +573,10 @@
     "unlockable": true,
     "piBackdoorUnlock": true,
     "countryName": "1980 (Viagem no Tempo)",
-    "mapCoords": { "x": 0.14, "y": 0.24 },
+    "mapCoords": {
+      "x": 0.14,
+      "y": 0.24
+    },
     "headNormal": "heads/atari_topdown.png",
     "headHit": "heads/atari_hit.png",
     "headSelect": "heads/atari_select.png",
@@ -588,7 +642,10 @@
     "tagline": "Caldeira",
     "secret": true,
     "countryName": "Primeira Caldeira",
-    "mapCoords": { "x": 0.20, "y": 0.70 },
+    "mapCoords": {
+      "x": 0.20,
+      "y": 0.70
+    },
     "headNormal": "heads/elprimo_topdown.png",
     "headHit": "heads/elprimo_hit.png",
     "headSelect": "heads/elprimo_select.png",
@@ -623,7 +680,10 @@
     "tagline": "Toga de Ferro",
     "secret": true,
     "countryName": "Salões da Injustiça",
-    "mapCoords": { "x": 0.77, "y": 0.58 },
+    "mapCoords": {
+      "x": 0.77,
+      "y": 0.58
+    },
     "headNormal": "heads/imoraes_topdown.png",
     "headHit": "heads/imoraes_hit.png",
     "headSelect": "heads/imoraes_select.png",
@@ -658,7 +718,10 @@
     "tagline": "Soberano Rubro",
     "secret": true,
     "countryName": "Trono da Iniquidade",
-    "mapCoords": { "x": 0.50, "y": 0.25 },
+    "mapCoords": {
+      "x": 0.50,
+      "y": 0.25
+    },
     "headNormal": "heads/jararaca_topdown.png",
     "headHit": "heads/jararaca_hit.png",
     "headSelect": "heads/jararaca_select.png",
