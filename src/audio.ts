@@ -251,6 +251,40 @@ export class ArcadeAudio {
     this.tone(ctx, ctx.currentTime, 180, 125, 0.09, 'sawtooth', 0.07);
   }
 
+  /** Som satisfatório de compra de melhoria nas lojas do modo Rogue-Lite. */
+  public playShopBuy(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    for (let i = 0; i < notes.length; i++) {
+      this.tone(ctx, now + i * 0.045, notes[i], notes[i] * 1.01, 0.11, 'triangle', 0.12);
+    }
+  }
+
+  /** Som rápido de dado/roleta ao sortear novos itens (reroll) na loja. */
+  public playShopReroll(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const pips = [360, 480, 410, 560, 680];
+    for (let i = 0; i < pips.length; i++) {
+      this.tone(ctx, now + i * 0.04, pips[i], pips[i] * 1.08, 0.045, 'square', 0.075);
+    }
+  }
+
+  /** Toque especial dourado quando o Bônus de Nêmesis (+120 pts) aparece no resumo pós-luta. */
+  public playNemesisBonusSting(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const chord = [783.99, 987.77, 1174.66, 1567.98];
+    for (let i = 0; i < chord.length; i++) {
+      this.tone(ctx, now + i * 0.055, chord[i], chord[i] * 1.005, 0.24, 'triangle', 0.11);
+      this.tone(ctx, now + i * 0.055, chord[i] * 0.5, chord[i] * 0.5, 0.2, 'sine', 0.07);
+    }
+  }
+
   /** Efeitos cômicos curtos de introdução quando há reação de nêmesis/rivalidade no início do round. */
   public playNemesisReaction(reaction: NemesisIntroReaction, delaySeconds = 0.08): void {
     const ctx = this.ensureContext();

@@ -9,6 +9,7 @@ import {
   RING,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  createDefaultFighterCombatMods,
   getActiveSpecialConfig,
   getFighterGeometry,
   getPunchExtension,
@@ -21,6 +22,24 @@ import {
   type PostFightState,
   type VisualStyle,
 } from './physics';
+import {
+  DEFAULT_REROLL_COST,
+  PERMANENT_UPGRADES,
+  ROGUELITE_TOTAL_STAGES,
+  getEffectiveTempUpgradeCost,
+  getPermanentUpgradeLevel,
+  getPermanentUpgradeNextCost,
+  getShopDiscountRate,
+  getShopSlotCount,
+  getTempUpgradeDef,
+  type MatchPointsBreakdown,
+  type PermanentUpgradeKey,
+  type RogueliteActiveRun,
+} from './roguelite';
+import {
+  loadFighterRogueliteProfile,
+  type FighterRogueliteProfile,
+} from './storage';
 import {
   getCurrentStoryOpponent,
   getCurrentStoryStageDifficulty,
@@ -40,8 +59,8 @@ import {
   type TournamentState,
 } from './tournament';
 
-export type GameMode = 'story' | '1p_cpu' | '2p_local' | 'lan_host' | 'lan_client';
-export type MenuItemId = 'story' | '1p_cpu' | '2p_local' | 'lan' | 'tournament';
+export type GameMode = 'story' | 'roguelite' | '1p_cpu' | '2p_local' | 'lan_host' | 'lan_client';
+export type MenuItemId = 'story' | 'roguelite' | '1p_cpu' | '2p_local' | 'lan' | 'tournament';
 
 export interface RenderOptions {
   muted: boolean;
@@ -95,6 +114,8 @@ export interface SelectScreenState {
   p2Index: number;
   p1Ready: boolean;
   p2Ready: boolean;
+  /** Em modo Rogue-Lite: 0 = Iniciar Nova Run, 1 = Loja Permanente. */
+  rogueliteActionIndex?: 0 | 1;
   animTime: number;
   scrollOffset: number;
   targetScrollOffset: number;
@@ -3682,6 +3703,7 @@ function createPreviewFighter(
     hitFlashTimer: 0,
     fearTimer: 0,
     headReaction: null,
+    combatMods: createDefaultFighterCombatMods(),
     knockbackVx: 0,
     knockbackVy: 0,
     punchCooldownTimer: 0,
@@ -3904,6 +3926,8 @@ function drawPreviewPanel(
   let hint: string;
   if (mode === 'story') {
     hint = '◀ A/D ou ←/→ ▶ escolher · Espaço/Enter iniciar';
+  } else if (mode === 'roguelite') {
+    hint = '◀ A/D ou ←/→ ▶ lutador · ↑/↓ ação · Enter confirmar';
   } else if (mode === '1p_cpu') {
     if (playerId === 1) {
       hint = ready ? 'Esc para voltar · Aguardando CPU' : '◀ A/D ou ←/→ ▶ · Espaço/Enter pronto';
@@ -4127,6 +4151,143 @@ export function getPostFightButtonRects(
   return rects;
 }
 
+export interface RogueliteSelectButtonRects {
+  startRun: { x: number; y: number; w: number; h: number };
+  permShop: { x: number; y: number; w: number; h: number };
+}
+
+export function getRogueliteSelectButtonRects(): RogueliteSelectButtonRects {
+  const panelY = 66;
+  const panelW = 340;
+  const x = WORLD_WIDTH - 40 - panelW;
+  const btnW = panelW - 36;
+  const btnX = x + 18;
+  return {
+    startRun: { x: btnX, y: panelY + 228, w: btnW, h: 42 },
+    permShop: { x: btnX, y: panelY + 280, w: btnW, h: 42 },
+  };
+}
+
+function drawRogueliteProfilePanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fighter: FighterProfile,
+  actionIndex: 0 | 1
+): void {
+  const profile = loadFighterRogueliteProfile(fighter.id);
+  const slots = getShopSlotCount(profile.permanentUpgrades);
+  const discountPct = Math.round(getShopDiscountRate(profile.permanentUpgrades) * 100);
+  const secUnlocked = profile.permanentUpgrades.secondSpecialUnlocked;
+  const btnRects = getRogueliteSelectButtonRects();
+
+  ctx.save();
+  ctx.fillStyle = '#0f1722';
+  ctx.strokeStyle = '#a855f7';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#c084fc';
+  ctx.fillText('MODO ROGUE-LITE', x + 18, y + 24);
+
+  ctx.textAlign = 'right';
+  ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`${ROGUELITE_TOTAL_STAGES} FASES`, x + w - 18, y + 24);
+
+  // Cartão de progresso salvo do personagem escolhido
+  const infoX = x + 18;
+  const infoY = y + 46;
+  const infoW = w - 36;
+  const infoH = 166;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(infoX, infoY, infoW, infoH, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText(`PROGRESSO DE ${fighter.name.toUpperCase()}`, x + w / 2, infoY + 20);
+
+  const rows: Array<{ label: string; value: string; color: string }> = [
+    {
+      label: 'Créditos Permanentes',
+      value: `💰 ${profile.permanentCredits}`,
+      color: '#ffd166',
+    },
+    {
+      label: 'Melhor Fase Alcançada',
+      value: `Fase ${profile.bestStage} / ${ROGUELITE_TOTAL_STAGES}`,
+      color: '#38bdf8',
+    },
+    {
+      label: 'Runs Zeradas',
+      value: String(profile.runsCompleted),
+      color: '#4ade80',
+    },
+    {
+      label: 'Loja Temporária',
+      value: `${slots} slots${discountPct > 0 ? ` · -${discountPct}%` : ''}`,
+      color: '#cbd5e1',
+    },
+    {
+      label: '2º Golpe Especial',
+      value: secUnlocked ? '★ LIBERADO' : '🔒 BLOQUEADO',
+      color: secUnlocked ? '#4ade80' : '#f87171',
+    },
+  ];
+
+  for (let i = 0; i < rows.length; i++) {
+    const ry = infoY + 46 + i * 24;
+    ctx.textAlign = 'left';
+    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(rows[i].label, infoX + 12, ry);
+
+    ctx.textAlign = 'right';
+    ctx.font = '900 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = rows[i].color;
+    ctx.fillText(rows[i].value, infoX + infoW - 12, ry);
+  }
+
+  // Botões de ação: [0] Iniciar Nova Run, [1] Loja Permanente
+  const actions: Array<{ rect: { x: number; y: number; w: number; h: number }; label: string; accent: string }> = [
+    { rect: btnRects.startRun, label: '▶ INICIAR NOVA RUN', accent: '#4ade80' },
+    { rect: btnRects.permShop, label: '★ LOJA PERMANENTE', accent: '#ffd166' },
+  ];
+
+  for (let i = 0; i < actions.length; i++) {
+    const act = actions[i];
+    const sel = actionIndex === i;
+    ctx.fillStyle = sel ? act.accent : 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = sel ? '#ffffff' : '#475569';
+    ctx.lineWidth = sel ? 2.5 : 1.6;
+    ctx.beginPath();
+    ctx.roundRect(act.rect.x, act.rect.y, act.rect.w, act.rect.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = sel ? '#0f172a' : '#e2e8f0';
+    ctx.fillText(act.label, act.rect.x + act.rect.w / 2, act.rect.y + act.rect.h / 2 + 0.5);
+  }
+
+  ctx.restore();
+}
+
 export function renderSelectScreen(
   ctx: CanvasRenderingContext2D,
   roster: readonly FighterProfile[],
@@ -4152,13 +4313,15 @@ export function renderSelectScreen(
   const modeLabel =
     selectState.mode === 'story'
       ? 'MODO HISTÓRIA · WORLD WARRIOR'
-      : selectState.mode === '1p_cpu'
-        ? `1P VS CPU (${selectState.difficulty.toUpperCase()})`
-        : selectState.mode === 'lan_host'
-          ? 'MULTIPLAYER LAN · HOST (P1)'
-          : selectState.mode === 'lan_client'
-            ? 'MULTIPLAYER LAN · CLIENTE (P2)'
-            : '2P LOCAL';
+      : selectState.mode === 'roguelite'
+        ? 'MODO ROGUE-LITE · 10 FASES & LOJA'
+        : selectState.mode === '1p_cpu'
+          ? `1P VS CPU (${selectState.difficulty.toUpperCase()})`
+          : selectState.mode === 'lan_host'
+            ? 'MULTIPLAYER LAN · HOST (P1)'
+            : selectState.mode === 'lan_client'
+              ? 'MULTIPLAYER LAN · CLIENTE (P2)'
+              : '2P LOCAL';
   ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.fillStyle = '#94a3b8';
   ctx.fillText(
@@ -4217,6 +4380,16 @@ export function renderSelectScreen(
       panelH,
       selectState.animTime
     );
+  } else if (selectState.mode === 'roguelite') {
+    drawRogueliteProfilePanel(
+      ctx,
+      WORLD_WIDTH - 40 - panelW,
+      panelY,
+      panelW,
+      panelH,
+      p1Profile,
+      selectState.rogueliteActionIndex ?? 0
+    );
   } else {
     drawPreviewPanel(
       ctx,
@@ -4273,7 +4446,8 @@ export function renderSelectScreen(
     }
 
     const isP1 = i === selectState.p1Index;
-    const isP2 = selectState.mode !== 'story' && i === selectState.p2Index;
+    const isP2 =
+      selectState.mode !== 'story' && selectState.mode !== 'roguelite' && i === selectState.p2Index;
     const isKonamiSecret = Boolean(profile.konamiUnlock);
     const isPiSecret = Boolean(profile.piBackdoorUnlock);
 
@@ -4664,6 +4838,11 @@ const MENU_OPTIONS: readonly MenuOptionDef[] = [
     subtitle: 'Turnê mundial pelos 6 países até o Chefe Final',
   },
   {
+    id: 'roguelite',
+    label: 'Rogue-Lite',
+    subtitle: '10 fases crescentes com loja de buffs e evolução permanente',
+  },
+  {
     id: '1p_cpu',
     label: '1P vs CPU',
     subtitle: 'Enfrente a IA clássica de ringue',
@@ -4705,12 +4884,12 @@ export interface MainMenuButtonRect {
 export function getMainMenuButtonRects(): MainMenuButtonRect[] {
   const btnW = 376;
   const btnX = (WORLD_WIDTH - btnW) / 2;
-  let currentY = 122;
+  let currentY = 114;
   const rects: MainMenuButtonRect[] = [];
   for (let i = 0; i < MENU_OPTIONS.length; i++) {
     const item = MENU_OPTIONS[i];
     const hasSubBar = item.id === '1p_cpu' || item.id === 'tournament';
-    const btnH = hasSubBar ? 78 : 54;
+    const btnH = hasSubBar ? 70 : 48;
     rects.push({
       index: i,
       id: item.id,
@@ -4719,9 +4898,9 @@ export function getMainMenuButtonRects(): MainMenuButtonRect[] {
       w: btnW,
       h: btnH,
       hasSubBar,
-      subBarY: currentY + 48,
+      subBarY: currentY + 42,
     });
-    currentY += btnH + 8;
+    currentY += btnH + 6;
   }
   return rects;
 }
@@ -4786,20 +4965,22 @@ export function renderMainMenu(
   ctx.fillStyle = '#94a3b8';
   ctx.fillText('TOP-DOWN ARCADE BOXING  ·  INSPIRED BY ATARI 1980', WORLD_WIDTH / 2, 108);
 
-  const btnW = 376;
-  const btnX = (WORLD_WIDTH - btnW) / 2;
-  let currentY = 122;
-
+  const btnRects = getMainMenuButtonRects();
   for (let i = 0; i < MENU_OPTIONS.length; i++) {
     const item = MENU_OPTIONS[i];
+    const rect = btnRects[i];
     const selected = i === menuState.selectedIndex;
     const isCpuItem = item.id === '1p_cpu';
     const isTournamentItem = item.id === 'tournament';
-    const btnH = isCpuItem || isTournamentItem ? 78 : 54;
+    const isRogueliteItem = item.id === 'roguelite';
+    const btnX = rect.x;
+    const btnW = rect.w;
+    const btnH = rect.h;
+    const currentY = rect.y;
 
     ctx.save();
-    ctx.fillStyle = selected ? '#1a293c' : '#111924';
-    ctx.strokeStyle = selected ? '#ffd166' : '#253345';
+    ctx.fillStyle = selected ? (isRogueliteItem ? '#251a3d' : '#1a293c') : '#111924';
+    ctx.strokeStyle = selected ? (isRogueliteItem ? '#c084fc' : '#ffd166') : '#253345';
     ctx.lineWidth = selected ? 3 : 1.8;
     ctx.beginPath();
     ctx.roundRect(btnX, currentY, btnW, btnH, 10);
@@ -4808,23 +4989,23 @@ export function renderMainMenu(
 
     if (selected) {
       const pulse = Math.sin(menuState.animTime * 8) * 3;
-      ctx.font = '900 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillStyle = '#ffd166';
+      ctx.font = '900 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = isRogueliteItem ? '#c084fc' : '#ffd166';
       ctx.textAlign = 'left';
-      ctx.fillText('▶', btnX + 14 + pulse, currentY + 20);
+      ctx.fillText('▶', btnX + 14 + pulse, currentY + 17);
     }
 
     ctx.textAlign = 'center';
-    ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillStyle = selected ? '#ffffff' : '#d6e1ee';
-    ctx.fillText(item.label, WORLD_WIDTH / 2, currentY + 19);
+    ctx.font = '800 17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = selected ? '#ffffff' : isRogueliteItem ? '#e9d5ff' : '#d6e1ee';
+    ctx.fillText(item.label, WORLD_WIDTH / 2, currentY + 17);
 
-    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#8fa1b8';
-    ctx.fillText(item.subtitle, WORLD_WIDTH / 2, currentY + 38);
+    ctx.fillText(item.subtitle, WORLD_WIDTH / 2, currentY + 34);
 
     if (isCpuItem) {
-      const diffY = currentY + 60;
+      const diffY = currentY + 54;
       const diffLabel =
         menuState.difficulty === 'profissional'
           ? 'PROFISSIONAL'
@@ -4840,22 +5021,22 @@ export function renderMainMenu(
 
       ctx.fillStyle = '#0d1520';
       ctx.beginPath();
-      ctx.roundRect(btnX + 30, diffY - 11, btnW - 60, 22, 6);
+      ctx.roundRect(btnX + 30, diffY - 10, btnW - 60, 20, 6);
       ctx.fill();
 
-      ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = selected ? diffColor : '#64748b';
       ctx.fillText(`◀  DIFICULDADE: ${diffLabel}  ▶`, WORLD_WIDTH / 2, diffY);
     }
 
     if (isTournamentItem) {
-      const subY = currentY + 60;
+      const subY = currentY + 54;
       ctx.fillStyle = '#0d1520';
       ctx.beginPath();
-      ctx.roundRect(btnX + 22, subY - 11, btnW - 44, 22, 6);
+      ctx.roundRect(btnX + 22, subY - 10, btnW - 44, 20, 6);
       ctx.fill();
 
-      ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = selected ? '#4ade80' : '#64748b';
       ctx.fillText(
         `◀  ${TOURNAMENT_SUBMODE_LABELS[menuState.tournamentSubmode]}  ▶`,
@@ -4865,7 +5046,6 @@ export function renderMainMenu(
     }
 
     ctx.restore();
-    currentY += btnH + 8;
   }
 
   if (menuState.noticeText && menuState.noticeTimer > 0) {
@@ -6971,7 +7151,11 @@ export function renderPostFightScreen(
     );
   } else {
     const buttons =
-      postFight.mode === 'story'
+      postFight.mode === 'roguelite'
+        ? postFight.winnerId === 1
+          ? ['RESUMO & LOJA (ENTER)', 'ENCERRAR RUN']
+          : ['CONTINUAR (ENTER)', 'ENCERRAR RUN']
+        : postFight.mode === 'story'
         ? postFight.winnerId === 1
           ? postFight.storyRealEndingUnlocked
             ? ['FINAL REAL (ENTER)', 'MENU PRINCIPAL']
@@ -8784,6 +8968,769 @@ export function renderDevWarpOverlay(ctx: CanvasRenderingContext2D): void {
     'Em luta: F10 = K.O. Instantâneo · F11 = Especial 100%',
     layout.panelX + layout.panelW / 2,
     layout.panelY + layout.panelH - 14
+  );
+
+  ctx.restore();
+}
+
+// ============================================================================
+// MODO ROGUE-LITE — RESUMO DE PONTOS PÓS-LUTA, LOJA TEMPORÁRIA E LOJA PERMANENTE
+// ============================================================================
+export interface RogueliteUiRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface RogueliteSummaryLayout {
+  shopBtn: RogueliteUiRect;
+  skipBtn: RogueliteUiRect;
+}
+
+export function getRogueliteSummaryLayout(): RogueliteSummaryLayout {
+  const btnW = 290;
+  const btnH = 48;
+  const gap = 24;
+  const startX = (WORLD_WIDTH - (btnW * 2 + gap)) / 2;
+  const btnY = 462;
+  return {
+    shopBtn: { x: startX, y: btnY, w: btnW, h: btnH },
+    skipBtn: { x: startX + btnW + gap, y: btnY, w: btnW, h: btnH },
+  };
+}
+
+export function renderRogueliteSummaryScreen(
+  ctx: CanvasRenderingContext2D,
+  run: RogueliteActiveRun,
+  breakdown: MatchPointsBreakdown,
+  fighter: FighterProfile,
+  selectedIndex: 0 | 1,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const completedStage = Math.max(1, run.currentStage - 1);
+  const layout = getRogueliteSummaryLayout();
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0a0f1d');
+  bg.addColorStop(1, '#1a1030');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.strokeStyle = breakdown.isNemesisMatch ? '#ffd166' : '#a855f7';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(16, 16, WORLD_WIDTH - 32, WORLD_HEIGHT - 32);
+
+  // Cabeçalho
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#f87171' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 28, 34);
+
+  const hudImg = assets.getHeadHud(fighter.id);
+  drawCircularPortrait(ctx, 52, 48, 22, hudImg, fighter, 1, '#c084fc');
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(
+    `VITÓRIA NA FASE ${completedStage} DE ${ROGUELITE_TOTAL_STAGES}!`,
+    WORLD_WIDTH / 2,
+    46
+  );
+
+  ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#c084fc';
+  ctx.fillText(
+    `MODO ROGUE-LITE · SALDO DA RUN: ${run.runPoints} PTS`,
+    WORLD_WIDTH / 2,
+    74
+  );
+
+  // Cartão de detalhamento de pontos
+  const cardX = 86;
+  const cardY = 102;
+  const cardW = WORLD_WIDTH - 172;
+  const cardH = 336;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('RESUMO DE PONTOS GANHOS NA LUTA', WORLD_WIDTH / 2, cardY + 24);
+
+  const rows: Array<{ label: string; value: string; color: string; highlight?: boolean }> = [
+    { label: 'Vitória Base', value: `+${breakdown.baseWinPoints} pts`, color: '#e2e8f0' },
+  ];
+  if (breakdown.koBonus > 0) {
+    rows.push({
+      label: 'Bônus K.O. (100 pts no placar)',
+      value: `+${breakdown.koBonus} pts`,
+      color: '#4ade80',
+    });
+  }
+  rows.push({
+    label: 'Diferença de Placar',
+    value: `+${breakdown.scoreDiffBonus} pts`,
+    color: '#38bdf8',
+  });
+  if (breakdown.specialFinishBonus > 0) {
+    rows.push({
+      label: 'Finalizador com Golpe Especial',
+      value: `+${breakdown.specialFinishBonus} pts`,
+      color: '#c084fc',
+    });
+  }
+  if (breakdown.isNemesisMatch && breakdown.nemesisBonus > 0) {
+    rows.push({
+      label: '⚡ RIVALIDADE / NÊMESIS DERROTADO!',
+      value: `+${breakdown.nemesisBonus} pts`,
+      color: '#ffd166',
+      highlight: true,
+    });
+  }
+
+  let ry = cardY + 60;
+  for (const row of rows) {
+    if (row.highlight) {
+      ctx.save();
+      const grad = ctx.createLinearGradient(cardX + 18, ry - 18, cardX + cardW - 18, ry + 18);
+      grad.addColorStop(0, 'rgba(185, 28, 28, 0.42)');
+      grad.addColorStop(0.5, 'rgba(234, 179, 8, 0.32)');
+      grad.addColorStop(1, 'rgba(185, 28, 28, 0.42)');
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cardX + 18, ry - 18, cardW - 36, 36, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.font = row.highlight
+      ? '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+      : '700 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = row.highlight ? '#fef08a' : '#cbd5e1';
+    ctx.fillText(row.label, cardX + 32, ry);
+
+    ctx.textAlign = 'right';
+    ctx.font = '900 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = row.color;
+    ctx.fillText(row.value, cardX + cardW - 32, ry);
+
+    ry += row.highlight ? 46 : 38;
+  }
+
+  // Linha divisória e Total
+  const totalY = cardY + cardH - 44;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cardX + 24, totalY - 24);
+  ctx.lineTo(cardX + cardW - 24, totalY - 24);
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.font = '900 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('TOTAL GANHO NESTA LUTA', cardX + 32, totalY);
+
+  ctx.textAlign = 'right';
+  ctx.font = '900 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`+${breakdown.totalPoints} PTS`, cardX + cardW - 32, totalY);
+
+  // Botões: Ir para a Loja / Próxima Luta (Pular Loja)
+  const btns: Array<{ rect: RogueliteUiRect; label: string; accent: string }> = [
+    { rect: layout.shopBtn, label: '🛒 IR PARA A LOJA', accent: '#ffd166' },
+    { rect: layout.skipBtn, label: '⚔ PRÓXIMA LUTA (PULAR LOJA)', accent: '#38bdf8' },
+  ];
+  for (let i = 0; i < btns.length; i++) {
+    const b = btns[i];
+    const sel = selectedIndex === i;
+    ctx.fillStyle = sel ? b.accent : 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = sel ? '#ffffff' : '#475569';
+    ctx.lineWidth = sel ? 3 : 1.8;
+    ctx.beginPath();
+    ctx.roundRect(b.rect.x, b.rect.y, b.rect.w, b.rect.h, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = sel ? '#0f172a' : '#e2e8f0';
+    ctx.fillText(sel ? `▸ ${b.label}` : b.label, b.rect.x + b.rect.w / 2, b.rect.y + b.rect.h / 2 + 0.5);
+  }
+
+  ctx.textAlign = 'center';
+  ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    '← → / A D navegar · Espaço / Enter / Toque confirmar · M som',
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 24
+  );
+
+  ctx.restore();
+}
+
+export interface RogueliteTempShopLayout {
+  cards: Array<RogueliteUiRect & { upgradeId: string }>;
+  rerollBtn: RogueliteUiRect | null;
+  nextFightBtn: RogueliteUiRect;
+}
+
+export function getRogueliteTempShopLayout(
+  offerIds: readonly string[],
+  rerollUnlocked: boolean
+): RogueliteTempShopLayout {
+  const cols = 3;
+  const cardW = 236;
+  const cardH = 132;
+  const gapX = 16;
+  const gapY = 14;
+  const totalGridW = cols * cardW + (cols - 1) * gapX;
+  const startX = (WORLD_WIDTH - totalGridW) / 2;
+  const startY = 122;
+
+  const cards = offerIds.map((upgradeId, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    return {
+      upgradeId,
+      x: startX + col * (cardW + gapX),
+      y: startY + row * (cardH + gapY),
+      w: cardW,
+      h: cardH,
+    };
+  });
+
+  const footerY = 472;
+  const btnH = 44;
+  if (rerollUnlocked) {
+    return {
+      cards,
+      rerollBtn: { x: 74, y: footerY, w: 300, h: btnH },
+      nextFightBtn: { x: WORLD_WIDTH - 74 - 320, y: footerY, w: 320, h: btnH },
+    };
+  }
+  return {
+    cards,
+    rerollBtn: null,
+    nextFightBtn: { x: (WORLD_WIDTH - 360) / 2, y: footerY, w: 360, h: btnH },
+  };
+}
+
+export function renderRogueliteTempShopScreen(
+  ctx: CanvasRenderingContext2D,
+  run: RogueliteActiveRun,
+  profile: FighterRogueliteProfile,
+  fighter: FighterProfile,
+  selectedIndex: number,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const upgrades = profile.permanentUpgrades;
+  const layout = getRogueliteTempShopLayout(run.currentShopOfferIds, upgrades.rerollUnlocked);
+  const discountPct = Math.round(getShopDiscountRate(upgrades) * 100);
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#0a101d');
+  bg.addColorStop(1, '#19132c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Barra superior
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+  ctx.fillRect(0, 0, WORLD_WIDTH, 60);
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 60);
+  ctx.lineTo(WORLD_WIDTH, 60);
+  ctx.stroke();
+
+  const hudImg = assets.getHeadHud(fighter.id);
+  drawCircularPortrait(ctx, 34, 30, 19, hudImg, fighter, 1, '#c084fc');
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText(`LOJA TEMPORÁRIA · PRÓXIMA: FASE ${run.currentStage}/${ROGUELITE_TOTAL_STAGES}`, 64, 22);
+
+  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    discountPct > 0 ? `Desconto Cartão Fidelidade: -${discountPct}%` : 'Compre buffs para esta run',
+    64,
+    42
+  );
+
+  // Saldo de runPoints na direita
+  ctx.textAlign = 'right';
+  ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`${run.runPoints} PTS`, WORLD_WIDTH - 18, 24);
+
+  ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#f87171' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 18, 44);
+
+  // Faixa de buffs já equipados nesta run
+  const equippedEntries = Object.entries(run.tempUpgrades).filter(([, qty]) => qty > 0);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(24, 70, WORLD_WIDTH - 48, 38, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('BUFFS ATIVOS:', 36, 89);
+
+  if (equippedEntries.length === 0) {
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('Nenhum buff equipado ainda nesta run.', 140, 89);
+  } else {
+    let bx = 136;
+    for (const [id, qty] of equippedEntries) {
+      const def = getTempUpgradeDef(id);
+      if (!def) continue;
+      const chip = `${def.icon}×${qty}`;
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.95)';
+      ctx.strokeStyle = def.isRiskReward ? '#f97316' : '#38bdf8';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(bx, 77, 54, 24, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.font = '800 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(chip, bx + 27, 89.5);
+      bx += 60;
+      if (bx > WORLD_WIDTH - 80) break;
+    }
+  }
+
+  // Cards de melhorias temporárias disponíveis (3 a 6 slots)
+  if (layout.cards.length === 0) {
+    ctx.textAlign = 'center';
+    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Todos os itens desta vitrine foram comprados!', WORLD_WIDTH / 2, 260);
+  }
+
+  for (let i = 0; i < layout.cards.length; i++) {
+    const card = layout.cards[i];
+    const def = getTempUpgradeDef(card.upgradeId);
+    if (!def) continue;
+
+    const cost = getEffectiveTempUpgradeCost(def, upgrades);
+    const canAfford = run.runPoints >= cost;
+    const stacks = run.tempUpgrades[def.id] ?? 0;
+    const selected = selectedIndex === i;
+
+    ctx.save();
+    ctx.fillStyle = selected ? '#1e293b' : 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = selected
+      ? '#ffd166'
+      : def.isRiskReward
+        ? '#f97316'
+        : canAfford
+          ? '#38bdf8'
+          : '#334155';
+    ctx.lineWidth = selected ? 3 : 1.8;
+    ctx.beginPath();
+    ctx.roundRect(card.x, card.y, card.w, card.h, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Ícone e título
+    ctx.textAlign = 'left';
+    ctx.font = '900 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(def.icon, card.x + 12, card.y + 26);
+
+    ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = def.isRiskReward ? '#fdba74' : '#f8fafc';
+    ctx.fillText(def.name, card.x + 44, card.y + 22, card.w - 56);
+
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(`Stacks: ${stacks}/${def.maxStacks}`, card.x + 44, card.y + 39);
+
+    // Descrição em até 2 linhas
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#cbd5e1';
+    const descLines = wrapCanvasText(ctx, def.description, card.w - 24, 2);
+    for (let li = 0; li < descLines.length; li++) {
+      ctx.fillText(descLines[li], card.x + 12, card.y + 66 + li * 16);
+    }
+
+    // Faixa de preço
+    const priceY = card.y + card.h - 24;
+    ctx.fillStyle = canAfford ? 'rgba(22, 163, 74, 0.25)' : 'rgba(127, 29, 29, 0.35)';
+    ctx.strokeStyle = canAfford ? '#4ade80' : '#ef4444';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(card.x + 12, priceY - 12, card.w - 24, 24, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = canAfford ? '#86efac' : '#fca5a5';
+    ctx.fillText(
+      canAfford ? `COMPRAR · ${cost} PTS` : `SALDO INSUFICIENTE (${cost} PTS)`,
+      card.x + card.w / 2,
+      priceY + 0.5
+    );
+    ctx.restore();
+  }
+
+  // Botões inferiores: Reroll (se liberado) + Próxima Luta
+  const rerollIdx = layout.cards.length;
+  const nextIdx = layout.rerollBtn ? layout.cards.length + 1 : layout.cards.length;
+
+  if (layout.rerollBtn) {
+    const rSel = selectedIndex === rerollIdx;
+    const canReroll = run.runPoints >= DEFAULT_REROLL_COST;
+    ctx.fillStyle = rSel ? '#c084fc' : 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = rSel ? '#ffffff' : canReroll ? '#a855f7' : '#475569';
+    ctx.lineWidth = rSel ? 3 : 1.8;
+    ctx.beginPath();
+    ctx.roundRect(layout.rerollBtn.x, layout.rerollBtn.y, layout.rerollBtn.w, layout.rerollBtn.h, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = rSel ? '#0f172a' : canReroll ? '#e9d5ff' : '#64748b';
+    ctx.fillText(
+      `🎲 SORTEAR NOVOS ITENS (${DEFAULT_REROLL_COST} PTS)`,
+      layout.rerollBtn.x + layout.rerollBtn.w / 2,
+      layout.rerollBtn.y + layout.rerollBtn.h / 2 + 0.5
+    );
+  }
+
+  const nSel = selectedIndex === nextIdx;
+  ctx.fillStyle = nSel ? '#4ade80' : 'rgba(15, 23, 42, 0.94)';
+  ctx.strokeStyle = nSel ? '#ffffff' : '#22c55e';
+  ctx.lineWidth = nSel ? 3 : 1.8;
+  ctx.beginPath();
+  ctx.roundRect(
+    layout.nextFightBtn.x,
+    layout.nextFightBtn.y,
+    layout.nextFightBtn.w,
+    layout.nextFightBtn.h,
+    9
+  );
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = nSel ? '#052e16' : '#86efac';
+  ctx.fillText(
+    `⚔ PRÓXIMA LUTA · FASE ${run.currentStage}/${ROGUELITE_TOTAL_STAGES}`,
+    layout.nextFightBtn.x + layout.nextFightBtn.w / 2,
+    layout.nextFightBtn.y + layout.nextFightBtn.h / 2 + 0.5
+  );
+
+  ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    'Setas / WASD navegar · Espaço / Enter / Toque comprar · Esc abandonar run',
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 18
+  );
+
+  ctx.restore();
+}
+
+export interface RogueliteEndRunSummary {
+  completedRun: boolean;
+  stagesCleared: number;
+  nemesisDefeated: number;
+  creditsEarned: number;
+}
+
+export interface RoguelitePermShopLayout {
+  cards: Array<RogueliteUiRect & { key: PermanentUpgradeKey; isLegendary: boolean }>;
+  startRunBtn: RogueliteUiRect;
+  backBtn: RogueliteUiRect;
+}
+
+export function getRoguelitePermShopLayout(hasRunSummary: boolean): RoguelitePermShopLayout {
+  const topStart = hasRunSummary ? 124 : 78;
+  const colW = 368;
+  const cardH = 74;
+  const gapX = 16;
+  const gapY = 10;
+  const startX = (WORLD_WIDTH - (colW * 2 + gapX)) / 2;
+
+  const cards: Array<RogueliteUiRect & { key: PermanentUpgradeKey; isLegendary: boolean }> = [];
+  const regularUpgrades = PERMANENT_UPGRADES.filter((u) => u.key !== 'secondSpecialUnlocked');
+  const legendary = PERMANENT_UPGRADES.find((u) => u.key === 'secondSpecialUnlocked');
+
+  for (let i = 0; i < regularUpgrades.length; i++) {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    cards.push({
+      key: regularUpgrades[i].key,
+      isLegendary: false,
+      x: startX + col * (colW + gapX),
+      y: topStart + row * (cardH + gapY),
+      w: colW,
+      h: cardH,
+    });
+  }
+
+  if (legendary) {
+    const legY = topStart + 3 * (cardH + gapY) + 4;
+    cards.push({
+      key: legendary.key,
+      isLegendary: true,
+      x: startX,
+      y: legY,
+      w: colW * 2 + gapX,
+      h: 72,
+    });
+  }
+
+  const footerY = 480;
+  return {
+    cards,
+    startRunBtn: { x: 84, y: footerY, w: 300, h: 42 },
+    backBtn: { x: WORLD_WIDTH - 84 - 300, y: footerY, w: 300, h: 42 },
+  };
+}
+
+export function renderRoguelitePermShopScreen(
+  ctx: CanvasRenderingContext2D,
+  profile: FighterRogueliteProfile,
+  fighter: FighterProfile,
+  selectedIndex: number,
+  runSummary: RogueliteEndRunSummary | null,
+  assets: AssetManager,
+  options: RenderOptions
+): void {
+  const layout = getRoguelitePermShopLayout(Boolean(runSummary));
+
+  ctx.save();
+  ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
+  bg.addColorStop(0, '#090d18');
+  bg.addColorStop(1, '#1b102c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  // Barra superior
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+  ctx.fillRect(0, 0, WORLD_WIDTH, 58);
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 58);
+  ctx.lineTo(WORLD_WIDTH, 58);
+  ctx.stroke();
+
+  const hudImg = assets.getHeadHud(fighter.id);
+  drawCircularPortrait(ctx, 34, 29, 19, hudImg, fighter, 1, '#ffd166');
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '900 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`LOJA PERMANENTE · ${fighter.name.toUpperCase()}`, 64, 21);
+
+  ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `Melhor Fase: ${profile.bestStage}/${ROGUELITE_TOTAL_STAGES} · Runs Zeradas: ${profile.runsCompleted}`,
+    64,
+    41
+  );
+
+  ctx.textAlign = 'right';
+  ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(`💰 ${profile.permanentCredits}`, WORLD_WIDTH - 18, 22);
+
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = options.muted ? '#f87171' : '#4ade80';
+  ctx.fillText(`SOM: ${options.muted ? 'OFF' : 'ON'} (M)`, WORLD_WIDTH - 18, 42);
+
+  // Banner de resumo ao fim de uma run (se houver)
+  if (runSummary) {
+    const bx = 24;
+    const by = 66;
+    const bw = WORLD_WIDTH - 48;
+    const bh = 48;
+    ctx.fillStyle = runSummary.completedRun
+      ? 'rgba(20, 83, 45, 0.65)'
+      : 'rgba(127, 29, 29, 0.55)';
+    ctx.strokeStyle = runSummary.completedRun ? '#4ade80' : '#f97316';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = runSummary.completedRun ? '#86efac' : '#ffd166';
+    ctx.fillText(
+      runSummary.completedRun ? '★ RUN ROGUE-LITE ZERADA! ★' : 'FIM DA RUN ROGUE-LITE',
+      WORLD_WIDTH / 2,
+      by + 16
+    );
+
+    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(
+      `Fases vencidas: ${runSummary.stagesCleared}/${ROGUELITE_TOTAL_STAGES}  ·  ⚡ Nêmesis derrotados: ${runSummary.nemesisDefeated}  ·  💰 +${runSummary.creditsEarned} créditos permanentes`,
+      WORLD_WIDTH / 2,
+      by + 34
+    );
+  }
+
+  // Cards dos 7 upgrades permanentes (com Segundo Especial em moldura dourada destacada)
+  for (let i = 0; i < layout.cards.length; i++) {
+    const card = layout.cards[i];
+    const def = PERMANENT_UPGRADES.find((u) => u.key === card.key);
+    if (!def) continue;
+
+    const lvl = getPermanentUpgradeLevel(profile.permanentUpgrades, def.key);
+    const nextCost = getPermanentUpgradeNextCost(profile.permanentUpgrades, def.key);
+    const isMax = nextCost === null;
+    const canAfford = nextCost !== null && profile.permanentCredits >= nextCost;
+    const selected = selectedIndex === i;
+
+    ctx.save();
+    if (card.isLegendary) {
+      const grad = ctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y);
+      grad.addColorStop(0, selected ? '#422006' : '#271707');
+      grad.addColorStop(0.5, selected ? '#713f12' : '#3b2109');
+      grad.addColorStop(1, selected ? '#422006' : '#271707');
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = selected ? '#ffffff' : '#ffd166';
+      ctx.lineWidth = selected ? 3.5 : 2.6;
+    } else {
+      ctx.fillStyle = selected ? '#1e293b' : 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = selected ? '#ffd166' : isMax ? '#4ade80' : '#334155';
+      ctx.lineWidth = selected ? 2.8 : 1.6;
+    }
+    ctx.beginPath();
+    ctx.roundRect(card.x, card.y, card.w, card.h, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.font = '900 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(def.icon, card.x + 12, card.y + card.h / 2 - 2);
+
+    ctx.font = '900 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = card.isLegendary ? '#fef08a' : '#f8fafc';
+    ctx.fillText(def.name, card.x + 42, card.y + 20, card.w - 155);
+
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = card.isLegendary ? '#fde68a' : '#94a3b8';
+    ctx.fillText(def.description, card.x + 42, card.y + 40, card.w - 155);
+
+    // Pips de nível
+    const pipStartX = card.x + 42;
+    const pipY = card.y + card.h - 14;
+    for (let p = 0; p < def.maxLevel; p++) {
+      ctx.fillStyle = p < lvl ? '#ffd166' : '#334155';
+      ctx.beginPath();
+      ctx.arc(pipStartX + p * 14, pipY, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Etiqueta de custo / nível máximo na direita
+    const pillW = 104;
+    const pillH = 30;
+    const pillX = card.x + card.w - pillW - 10;
+    const pillY = card.y + (card.h - pillH) / 2;
+    ctx.fillStyle = isMax
+      ? 'rgba(22, 163, 74, 0.28)'
+      : canAfford
+        ? 'rgba(234, 179, 8, 0.28)'
+        : 'rgba(127, 29, 29, 0.32)';
+    ctx.strokeStyle = isMax ? '#4ade80' : canAfford ? '#ffd166' : '#ef4444';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = isMax ? '#86efac' : canAfford ? '#fef08a' : '#fca5a5';
+    ctx.fillText(
+      isMax ? '✓ MÁXIMO' : `💰 ${nextCost}`,
+      pillX + pillW / 2,
+      pillY + pillH / 2 + 0.5
+    );
+    ctx.restore();
+  }
+
+  // Botões inferiores: Iniciar Nova Run / Voltar
+  const startIdx = layout.cards.length;
+  const backIdx = layout.cards.length + 1;
+  const footerBtns = [
+    { rect: layout.startRunBtn, idx: startIdx, label: '▶ INICIAR NOVA RUN', accent: '#4ade80' },
+    { rect: layout.backBtn, idx: backIdx, label: '◀ VOLTAR À SELEÇÃO', accent: '#38bdf8' },
+  ];
+
+  for (const fb of footerBtns) {
+    const sel = selectedIndex === fb.idx;
+    ctx.fillStyle = sel ? fb.accent : 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = sel ? '#ffffff' : '#475569';
+    ctx.lineWidth = sel ? 3 : 1.8;
+    ctx.beginPath();
+    ctx.roundRect(fb.rect.x, fb.rect.y, fb.rect.w, fb.rect.h, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = '900 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = sel ? '#0f172a' : '#e2e8f0';
+    ctx.fillText(fb.label, fb.rect.x + fb.rect.w / 2, fb.rect.y + fb.rect.h / 2 + 0.5);
+  }
+
+  ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    'Setas / WASD navegar · Espaço / Enter / Toque comprar · Esc voltar',
+    WORLD_WIDTH / 2,
+    WORLD_HEIGHT - 16
   );
 
   ctx.restore();

@@ -66,6 +66,10 @@ import {
   getDevWarpOverlayLayout,
   getMainMenuButtonRects,
   getPostFightButtonRects,
+  getRoguelitePermShopLayout,
+  getRogueliteSelectButtonRects,
+  getRogueliteSummaryLayout,
+  getRogueliteTempShopLayout,
   getSelectRosterRects,
   getStoryWorldMapRect,
   getTournamentRosterRects,
@@ -74,6 +78,9 @@ import {
   renderLanLobby,
   renderMainMenu,
   renderPostFightScreen,
+  renderRoguelitePermShopScreen,
+  renderRogueliteSummaryScreen,
+  renderRogueliteTempShopScreen,
   renderSelectScreen,
   renderStoryContinueScreen,
   renderStoryEndingScreen,
@@ -86,8 +93,28 @@ import {
   type GameMode,
   type LanLobbyState,
   type MainMenuState,
+  type RogueliteEndRunSummary,
   type SelectScreenState,
 } from './renderer';
+import {
+  ROGUELITE_TOTAL_STAGES,
+  applyRogueliteMatchModifiers,
+  buyPermanentUpgrade,
+  buyTempUpgrade,
+  createActiveRun,
+  createRogueliteCpuController,
+  finalizeRogueliteRun,
+  getCurrentRogueliteOpponent,
+  getRogueliteStageConfig,
+  recordRogueliteVictory,
+  rerollShop,
+  type MatchPointsBreakdown,
+  type RogueliteActiveRun,
+} from './roguelite';
+import {
+  loadFighterRogueliteProfile,
+  type FighterRogueliteProfile,
+} from './storage';
 import {
   createEndingPreviewStoryState,
   createStoryContinueState,
@@ -259,7 +286,7 @@ const P2_PUNCH_CODES = new Set(['Enter', 'NumpadEnter', 'KeyL']);
 const P1_SPECIAL_CODES = new Set(['KeyE', 'ShiftLeft']);
 const P2_SPECIAL_CODES = new Set(['KeyK', 'ShiftRight']);
 const HOLD_FOR_SPECIAL_SECONDS = 0.35;
-const MENU_ITEM_COUNT = 5;
+const MENU_ITEM_COUNT = 6;
 
 /**
  * Trava estrita de depuração: ativa APENAS em desenvolvimento (vite dev).
@@ -403,6 +430,9 @@ type ScreenMode =
   | 'story_continue'
   | 'story_ending'
   | 'story_real_ending'
+  | 'roguelite_summary'
+  | 'roguelite_shop'
+  | 'roguelite_perm_shop'
   | 'match'
   | 'post_fight'
   | 'tournament_setup'
@@ -784,6 +814,14 @@ function bootstrap(): void {
   let storyState: StoryState | null = null;
   let storyMapState: StoryMapTransitionState | null = null;
   let storyContinueState: StoryContinueState | null = null;
+  let activeRogueliteRun: RogueliteActiveRun | null = null;
+  let rogueliteProfile: FighterRogueliteProfile | null = null;
+  let lastRogueliteBreakdown: MatchPointsBreakdown | null = null;
+  let rogueliteSummarySelected: 0 | 1 = 0;
+  let rogueliteTempShopSelected = 0;
+  let roguelitePermShopSelected = 0;
+  let roguelitePermShopFighterId: string | null = null;
+  let rogueliteEndRunSummary: RogueliteEndRunSummary | null = null;
   let devWarpMenuOpen = false;
   let cpuController: CpuControllerState = createCpuController(menuState.difficulty);
   let state: GameState = createInitialGameState([
@@ -842,6 +880,14 @@ function bootstrap(): void {
     storyState = null;
     storyMapState = null;
     storyContinueState = null;
+    activeRogueliteRun = null;
+    rogueliteProfile = null;
+    lastRogueliteBreakdown = null;
+    rogueliteSummarySelected = 0;
+    rogueliteTempShopSelected = 0;
+    roguelitePermShopSelected = 0;
+    roguelitePermShopFighterId = null;
+    rogueliteEndRunSummary = null;
     screen = 'menu';
     if (notice) {
       menuState.noticeText = notice;
@@ -1177,6 +1223,7 @@ function bootstrap(): void {
     selectState.difficulty = menuState.difficulty;
     selectState.p1Ready = false;
     selectState.p2Ready = false;
+    selectState.rogueliteActionIndex = 0;
     selectState.scrollVelocity = 0;
     selectState.isDraggingCarousel = false;
     selectState.lastMovedPlayer = mode === 'lan_client' ? 2 : 1;
@@ -1242,14 +1289,17 @@ function bootstrap(): void {
     const currentStoryOpp =
       selectState.mode === 'story' && storyState ? getCurrentStoryOpponent(storyState) : null;
     const isStoryFinalBoss = Boolean(currentStoryOpp?.isFinalBoss);
-    let p2Label =
-      currentStoryOpp
+    const isRoguelite = selectState.mode === 'roguelite' && Boolean(activeRogueliteRun);
+    let p2Label = isRoguelite && activeRogueliteRun
+      ? `FASE ${activeRogueliteRun.currentStage}/${ROGUELITE_TOTAL_STAGES}`
+      : currentStoryOpp
         ? currentStoryOpp.countryName.toUpperCase()
         : selectState.mode === '1p_cpu'
           ? 'CPU'
           : 'P2';
-    let pfMode: PostFightMode =
-      selectState.mode === 'story'
+    let pfMode: PostFightMode = isRoguelite
+      ? 'roguelite'
+      : selectState.mode === 'story'
         ? 'story'
         : selectState.mode === 'lan_host'
           ? 'lan_host'
@@ -1257,7 +1307,25 @@ function bootstrap(): void {
 
     let storyUnderworldUnlocked = false;
     let storyRealEndingUnlocked = false;
-    if (selectState.mode === 'story' && storyState && winnerId === 1) {
+    if (isRoguelite && activeRogueliteRun) {
+      rogueliteProfile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+      if (winnerId === 1) {
+        lastRogueliteBreakdown = recordRogueliteVictory(
+          activeRogueliteRun,
+          rogueliteProfile.permanentUpgrades,
+          {
+            playerFighter: f1.profile,
+            opponent: f2.profile,
+            playerScore: f1.score,
+            cpuScore: f2.score,
+            wasKo: winReason === 'ko',
+            finishedWithSpecial: state.lastScoringHitWasSpecial,
+          }
+        );
+      } else {
+        lastRogueliteBreakdown = null;
+      }
+    } else if (selectState.mode === 'story' && storyState && winnerId === 1) {
       const wasJararaca = currentStoryOpp?.fighter.id === 'jararaca';
       const res = recordStoryVictory(storyState, f1.score, f2.score, winReason === 'ko');
       storyUnderworldUnlocked = res.unlockedUnderworld;
@@ -1295,6 +1363,7 @@ function bootstrap(): void {
       quote,
       loseQuote,
       isNemesisQuote,
+      rogueliteBreakdown: lastRogueliteBreakdown ?? undefined,
       animTime: 0,
       selectedOption: 0,
       mode: pfMode,
@@ -1325,6 +1394,57 @@ function bootstrap(): void {
       return;
     }
     audio.playUiConfirm(true);
+    if (postFightState.mode === 'roguelite' && activeRogueliteRun) {
+      const profile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+      const fighterId = activeRogueliteRun.fighterId;
+      if (postFightState.selectedOption === 0) {
+        if (postFightState.winnerId === 1) {
+          if (activeRogueliteRun.currentStage > activeRogueliteRun.opponentQueue.length) {
+            const stagesCleared = activeRogueliteRun.opponentsDefeated.length;
+            const nemesisDefeated = activeRogueliteRun.nemesisDefeatedCount;
+            const { creditsEarned } = finalizeRogueliteRun(activeRogueliteRun, true);
+            activeRogueliteRun = null;
+            openRoguelitePermShop(fighterId, {
+              completedRun: true,
+              stagesCleared,
+              nemesisDefeated,
+              creditsEarned,
+            });
+            return;
+          }
+          openRogueliteSummary();
+          return;
+        }
+        // Derrota: usa Segunda Chance se desbloqueada e ainda disponível
+        if (profile.permanentUpgrades.secondChanceUnlocked && !activeRogueliteRun.secondChanceUsed) {
+          activeRogueliteRun.secondChanceUsed = true;
+          startRogueliteStageMatch();
+          return;
+        }
+        const stagesCleared = activeRogueliteRun.opponentsDefeated.length;
+        const nemesisDefeated = activeRogueliteRun.nemesisDefeatedCount;
+        const { creditsEarned } = finalizeRogueliteRun(activeRogueliteRun, false);
+        activeRogueliteRun = null;
+        openRoguelitePermShop(fighterId, {
+          completedRun: false,
+          stagesCleared,
+          nemesisDefeated,
+          creditsEarned,
+        });
+        return;
+      }
+      const stagesCleared = activeRogueliteRun.opponentsDefeated.length;
+      const nemesisDefeated = activeRogueliteRun.nemesisDefeatedCount;
+      const { creditsEarned } = finalizeRogueliteRun(activeRogueliteRun, false);
+      activeRogueliteRun = null;
+      openRoguelitePermShop(fighterId, {
+        completedRun: false,
+        stagesCleared,
+        nemesisDefeated,
+        creditsEarned,
+      });
+      return;
+    }
     if (postFightState.mode === 'story' && storyState) {
       if (postFightState.selectedOption === 0) {
         if (storyState.completed) {
@@ -1404,6 +1524,174 @@ function bootstrap(): void {
     if (!transition.isTimeTravel) {
       audio.startPlaneFlight(transition.flightDuration);
     }
+  };
+
+  const startNewRogueliteRun = (fighterId: string): void => {
+    const fighter =
+      roster.find((f) => f.id === fighterId) ??
+      allFighters.find((f) => f.id === fighterId) ??
+      roster[0];
+    if (!fighter) return;
+    selectState.mode = 'roguelite';
+    rogueliteProfile = loadFighterRogueliteProfile(fighter.id);
+    activeRogueliteRun = createActiveRun(
+      fighter.id,
+      roster,
+      rogueliteProfile.permanentUpgrades,
+      allFighters
+    );
+    lastRogueliteBreakdown = null;
+    rogueliteEndRunSummary = null;
+    startRogueliteStageMatch();
+  };
+
+  const openRogueliteSummary = (): void => {
+    if (!activeRogueliteRun || !lastRogueliteBreakdown) {
+      startRogueliteStageMatch();
+      return;
+    }
+    postFightState = null;
+    rogueliteSummarySelected = 0;
+    screen = 'roguelite_summary';
+    if (lastRogueliteBreakdown.isNemesisMatch) {
+      audio.playNemesisBonusSting();
+    }
+  };
+
+  const openRogueliteTempShop = (): void => {
+    if (!activeRogueliteRun) {
+      openMenu();
+      return;
+    }
+    rogueliteProfile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+    rogueliteTempShopSelected = 0;
+    screen = 'roguelite_shop';
+  };
+
+  const openRoguelitePermShop = (
+    fighterId: string,
+    summary: RogueliteEndRunSummary | null = null
+  ): void => {
+    postFightState = null;
+    roguelitePermShopFighterId = fighterId;
+    rogueliteProfile = loadFighterRogueliteProfile(fighterId);
+    rogueliteEndRunSummary = summary;
+    roguelitePermShopSelected = 0;
+    screen = 'roguelite_perm_shop';
+    if (summary?.completedRun) {
+      audio.playChampionFanfare();
+    }
+  };
+
+  const confirmRogueliteSummaryAction = (): void => {
+    if (rogueliteSummarySelected === 0) {
+      audio.playUiConfirm(true);
+      openRogueliteTempShop();
+    } else {
+      audio.playUiConfirm(true);
+      startRogueliteStageMatch();
+    }
+  };
+
+  const confirmRogueliteTempShopAction = (): void => {
+    if (!activeRogueliteRun) return;
+    const profile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+    rogueliteProfile = profile;
+    const layout = getRogueliteTempShopLayout(
+      activeRogueliteRun.currentShopOfferIds,
+      profile.permanentUpgrades.rerollUnlocked
+    );
+    const cardCount = layout.cards.length;
+    const rerollIdx = layout.rerollBtn ? cardCount : -1;
+    const nextIdx = layout.rerollBtn ? cardCount + 1 : cardCount;
+
+    if (rogueliteTempShopSelected < cardCount) {
+      const card = layout.cards[rogueliteTempShopSelected];
+      const res = buyTempUpgrade(
+        activeRogueliteRun,
+        card.upgradeId,
+        profile.permanentUpgrades
+      );
+      if (res.ok) {
+        audio.playShopBuy();
+        const newTotal =
+          activeRogueliteRun.currentShopOfferIds.length +
+          (profile.permanentUpgrades.rerollUnlocked ? 2 : 1);
+        rogueliteTempShopSelected = Math.min(rogueliteTempShopSelected, Math.max(0, newTotal - 1));
+      } else {
+        audio.playUiDisabled();
+      }
+      return;
+    }
+
+    if (rogueliteTempShopSelected === rerollIdx) {
+      const res = rerollShop(activeRogueliteRun, profile.permanentUpgrades);
+      if (res.ok) {
+        audio.playShopReroll();
+        rogueliteTempShopSelected = 0;
+      } else {
+        audio.playUiDisabled();
+      }
+      return;
+    }
+
+    if (rogueliteTempShopSelected === nextIdx) {
+      audio.playUiConfirm(true);
+      startRogueliteStageMatch();
+    }
+  };
+
+  const confirmRoguelitePermShopAction = (): void => {
+    const fighterId =
+      roguelitePermShopFighterId ?? roster[selectState.p1Index % roster.length]?.id;
+    if (!fighterId) {
+      openMenu();
+      return;
+    }
+    const layout = getRoguelitePermShopLayout(Boolean(rogueliteEndRunSummary));
+    const cardCount = layout.cards.length;
+    if (roguelitePermShopSelected < cardCount) {
+      const card = layout.cards[roguelitePermShopSelected];
+      const res = buyPermanentUpgrade(fighterId, card.key);
+      rogueliteProfile = res.profile;
+      if (res.ok) {
+        audio.playShopBuy();
+      } else {
+        audio.playUiDisabled();
+      }
+      return;
+    }
+    if (roguelitePermShopSelected === cardCount) {
+      audio.playUiConfirm(true);
+      startNewRogueliteRun(fighterId);
+      return;
+    }
+    audio.playUiConfirm(false);
+    openSelectScreen('roguelite');
+  };
+
+  const startRogueliteStageMatch = (): void => {
+    if (!activeRogueliteRun) return;
+    const playerFighter = allFighters.find((f) => f.id === activeRogueliteRun!.fighterId);
+    const opponent = getCurrentRogueliteOpponent(activeRogueliteRun, allFighters);
+    if (!playerFighter || !opponent) {
+      openMenu();
+      return;
+    }
+    rogueliteProfile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+    postFightState = null;
+    state = createInitialGameState([playerFighter, opponent]);
+    applyRogueliteMatchModifiers(state, activeRogueliteRun, rogueliteProfile.permanentUpgrades);
+    cpuController = createRogueliteCpuController(activeRogueliteRun.currentStage);
+    p1PunchQueued = false;
+    p2PunchQueued = false;
+    remoteClientPunchQueued = false;
+    screen = 'match';
+    if (state.introPortalTimer > 0) {
+      audio.playTimeWarp();
+    }
+    audio.playBell();
+    playMatchNemesisIntros();
   };
 
   const startStoryStageMatch = (): void => {
@@ -1641,8 +1929,11 @@ function bootstrap(): void {
       openSelectScreen('story');
     } else if (menuState.selectedIndex === 1) {
       audio.playUiConfirm(true);
-      openSelectScreen('1p_cpu');
+      openSelectScreen('roguelite');
     } else if (menuState.selectedIndex === 2) {
+      audio.playUiConfirm(true);
+      openSelectScreen('1p_cpu');
+    } else if (menuState.selectedIndex === 3) {
       if (touchController.isNativeTouchDevice && gamepads.getConnectedPads().length === 0) {
         audio.playUiDisabled();
         menuState.noticeText =
@@ -1652,7 +1943,7 @@ function bootstrap(): void {
       }
       audio.playUiConfirm(true);
       openSelectScreen('2p_local');
-    } else if (menuState.selectedIndex === 3) {
+    } else if (menuState.selectedIndex === 4) {
       audio.playUiConfirm(true);
       openLanLobby(null);
     } else {
@@ -1759,6 +2050,32 @@ function bootstrap(): void {
     ) {
       audio.playUiConfirm(false);
       openMenu();
+      return;
+    }
+
+    if (screen === 'roguelite_perm_shop') {
+      audio.playUiConfirm(false);
+      openSelectScreen('roguelite');
+      return;
+    }
+
+    if (screen === 'roguelite_summary' || screen === 'roguelite_shop') {
+      if (activeRogueliteRun) {
+        const fighterId = activeRogueliteRun.fighterId;
+        const stagesCleared = activeRogueliteRun.opponentsDefeated.length;
+        const nemesisDefeated = activeRogueliteRun.nemesisDefeatedCount;
+        const { creditsEarned } = finalizeRogueliteRun(activeRogueliteRun, false);
+        activeRogueliteRun = null;
+        audio.playUiConfirm(false);
+        openRoguelitePermShop(fighterId, {
+          completedRun: false,
+          stagesCleared,
+          nemesisDefeated,
+          creditsEarned,
+        });
+      } else {
+        openMenu();
+      }
       return;
     }
 
@@ -1981,6 +2298,100 @@ function bootstrap(): void {
       return;
     }
 
+    if (screen === 'roguelite_summary' && activeRogueliteRun && lastRogueliteBreakdown) {
+      if (event.code === 'ArrowLeft' || event.code === 'KeyA' || event.code === 'ArrowUp' || event.code === 'KeyW') {
+        rogueliteSummarySelected = rogueliteSummarySelected === 0 ? 1 : 0;
+        audio.playUiMove();
+        return;
+      }
+      if (event.code === 'ArrowRight' || event.code === 'KeyD' || event.code === 'ArrowDown' || event.code === 'KeyS') {
+        rogueliteSummarySelected = rogueliteSummarySelected === 0 ? 1 : 0;
+        audio.playUiMove();
+        return;
+      }
+      if (P1_PUNCH_CODES.has(event.code) || P2_PUNCH_CODES.has(event.code)) {
+        confirmRogueliteSummaryAction();
+        return;
+      }
+      if (event.code === 'Escape') {
+        const fighterId = activeRogueliteRun.fighterId;
+        const stagesCleared = activeRogueliteRun.opponentsDefeated.length;
+        const nemesisDefeated = activeRogueliteRun.nemesisDefeatedCount;
+        const { creditsEarned } = finalizeRogueliteRun(activeRogueliteRun, false);
+        activeRogueliteRun = null;
+        audio.playUiConfirm(false);
+        openRoguelitePermShop(fighterId, {
+          completedRun: false,
+          stagesCleared,
+          nemesisDefeated,
+          creditsEarned,
+        });
+      }
+      return;
+    }
+
+    if (screen === 'roguelite_shop' && activeRogueliteRun) {
+      const profile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+      const layout = getRogueliteTempShopLayout(
+        activeRogueliteRun.currentShopOfferIds,
+        profile.permanentUpgrades.rerollUnlocked
+      );
+      const totalItems = layout.cards.length + (layout.rerollBtn ? 2 : 1);
+      if (event.code === 'ArrowLeft' || event.code === 'KeyA' || event.code === 'ArrowUp' || event.code === 'KeyW') {
+        rogueliteTempShopSelected = (rogueliteTempShopSelected - 1 + totalItems) % totalItems;
+        audio.playUiMove();
+        return;
+      }
+      if (event.code === 'ArrowRight' || event.code === 'KeyD' || event.code === 'ArrowDown' || event.code === 'KeyS') {
+        rogueliteTempShopSelected = (rogueliteTempShopSelected + 1) % totalItems;
+        audio.playUiMove();
+        return;
+      }
+      if (P1_PUNCH_CODES.has(event.code) || P2_PUNCH_CODES.has(event.code)) {
+        confirmRogueliteTempShopAction();
+        return;
+      }
+      if (event.code === 'Escape') {
+        const fighterId = activeRogueliteRun.fighterId;
+        const stagesCleared = activeRogueliteRun.opponentsDefeated.length;
+        const nemesisDefeated = activeRogueliteRun.nemesisDefeatedCount;
+        const { creditsEarned } = finalizeRogueliteRun(activeRogueliteRun, false);
+        activeRogueliteRun = null;
+        audio.playUiConfirm(false);
+        openRoguelitePermShop(fighterId, {
+          completedRun: false,
+          stagesCleared,
+          nemesisDefeated,
+          creditsEarned,
+        });
+      }
+      return;
+    }
+
+    if (screen === 'roguelite_perm_shop') {
+      const layout = getRoguelitePermShopLayout(Boolean(rogueliteEndRunSummary));
+      const totalItems = layout.cards.length + 2;
+      if (event.code === 'ArrowLeft' || event.code === 'KeyA' || event.code === 'ArrowUp' || event.code === 'KeyW') {
+        roguelitePermShopSelected = (roguelitePermShopSelected - 1 + totalItems) % totalItems;
+        audio.playUiMove();
+        return;
+      }
+      if (event.code === 'ArrowRight' || event.code === 'KeyD' || event.code === 'ArrowDown' || event.code === 'KeyS') {
+        roguelitePermShopSelected = (roguelitePermShopSelected + 1) % totalItems;
+        audio.playUiMove();
+        return;
+      }
+      if (P1_PUNCH_CODES.has(event.code) || P2_PUNCH_CODES.has(event.code)) {
+        confirmRoguelitePermShopAction();
+        return;
+      }
+      if (event.code === 'Escape') {
+        audio.playUiConfirm(false);
+        openSelectScreen('roguelite');
+      }
+      return;
+    }
+
     if (screen === 'menu') {
       if (event.code === 'KeyN') {
         menuState.changelogOpen = !menuState.changelogOpen;
@@ -2034,7 +2445,7 @@ function bootstrap(): void {
         return;
       }
       if (
-        menuState.selectedIndex === 1 &&
+        menuState.selectedIndex === 2 &&
         (event.code === 'ArrowLeft' ||
           event.code === 'ArrowRight' ||
           event.code === 'KeyA' ||
@@ -2045,7 +2456,7 @@ function bootstrap(): void {
         audio.playUiMove();
         return;
       }
-      if (menuState.selectedIndex === 4) {
+      if (menuState.selectedIndex === 5) {
         if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
           menuState.tournamentSubmode = cycleTournamentSubmode(menuState.tournamentSubmode, -1);
           audio.playUiMove();
@@ -2498,6 +2909,41 @@ function bootstrap(): void {
         return;
       }
 
+      if (selectState.mode === 'roguelite') {
+        if (moveLeft) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
+          audio.playUiMove();
+          return;
+        }
+        if (moveRight) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
+          audio.playUiMove();
+          return;
+        }
+        if (
+          event.code === 'ArrowUp' ||
+          event.code === 'ArrowDown' ||
+          event.code === 'KeyW' ||
+          event.code === 'KeyS'
+        ) {
+          selectState.rogueliteActionIndex = selectState.rogueliteActionIndex === 1 ? 0 : 1;
+          audio.playUiMove();
+          return;
+        }
+        if (anyConfirm) {
+          const picked = roster[selectState.p1Index % roster.length];
+          audio.playUiConfirm(true);
+          if ((selectState.rogueliteActionIndex ?? 0) === 1) {
+            openRoguelitePermShop(picked.id, null);
+          } else {
+            startNewRogueliteRun(picked.id);
+          }
+        }
+        return;
+      }
+
       if (selectState.mode === '1p_cpu') {
         const toggleDiff =
           event.code === 'KeyW' ||
@@ -2628,10 +3074,12 @@ function bootstrap(): void {
 
       if (
         postFightState.mode === 'story' ||
+        postFightState.mode === 'roguelite' ||
         postFightState.mode === 'local' ||
         postFightState.mode === 'lan_host'
       ) {
-        const optionCount = postFightState.mode === 'story' ? 2 : 3;
+        const optionCount =
+          postFightState.mode === 'story' || postFightState.mode === 'roguelite' ? 2 : 3;
         if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
           postFightState.selectedOption =
             (postFightState.selectedOption + optionCount - 1) % optionCount;
@@ -2734,6 +3182,7 @@ function bootstrap(): void {
       }
     } else if (
       selectState.mode === 'story' ||
+      selectState.mode === 'roguelite' ||
       selectState.mode === '1p_cpu' ||
       selectState.mode === 'lan_host'
     ) {
@@ -3010,6 +3459,7 @@ function bootstrap(): void {
 
             const pickingP2 =
               selectState.mode !== 'story' &&
+              selectState.mode !== 'roguelite' &&
               selectState.mode !== 'lan_host' &&
               selectState.p1Ready &&
               !selectState.p2Ready;
@@ -3034,6 +3484,16 @@ function bootstrap(): void {
                 audio.playUiMove();
                 if (selectState.mode === 'lan_host') syncSelectToClient();
               } else {
+                if (selectState.mode === 'roguelite') {
+                  const picked = roster[selectState.p1Index % roster.length];
+                  audio.playUiConfirm(true);
+                  if ((selectState.rogueliteActionIndex ?? 0) === 1) {
+                    openRoguelitePermShop(picked.id, null);
+                  } else {
+                    startNewRogueliteRun(picked.id);
+                  }
+                  return;
+                }
                 selectState.p1Ready = true;
                 audio.playUiConfirm(true);
                 if (selectState.mode === 'story') {
@@ -3062,6 +3522,34 @@ function bootstrap(): void {
         return;
       }
 
+      if (selectState.mode === 'roguelite') {
+        const rlBtns = getRogueliteSelectButtonRects();
+        if (
+          wx >= rlBtns.startRun.x &&
+          wx <= rlBtns.startRun.x + rlBtns.startRun.w &&
+          wy >= rlBtns.startRun.y &&
+          wy <= rlBtns.startRun.y + rlBtns.startRun.h
+        ) {
+          selectState.rogueliteActionIndex = 0;
+          const picked = roster[selectState.p1Index % roster.length];
+          audio.playUiConfirm(true);
+          startNewRogueliteRun(picked.id);
+          return;
+        }
+        if (
+          wx >= rlBtns.permShop.x &&
+          wx <= rlBtns.permShop.x + rlBtns.permShop.w &&
+          wy >= rlBtns.permShop.y &&
+          wy <= rlBtns.permShop.y + rlBtns.permShop.h
+        ) {
+          selectState.rogueliteActionIndex = 1;
+          const picked = roster[selectState.p1Index % roster.length];
+          audio.playUiConfirm(true);
+          openRoguelitePermShop(picked.id, null);
+          return;
+        }
+      }
+
       if (isLeftPanel) {
         if (!selectState.p1Ready && wx < 120) {
           selectState.p1Index = cycleIndex(selectState.p1Index, -1);
@@ -3071,6 +3559,11 @@ function bootstrap(): void {
           selectState.p1Index = cycleIndex(selectState.p1Index, 1);
           focusCarouselOnIndex(selectState.p1Index, 1);
           audio.playUiMove();
+        } else if (selectState.mode === 'roguelite') {
+          const picked = roster[selectState.p1Index % roster.length];
+          audio.playUiConfirm(true);
+          startNewRogueliteRun(picked.id);
+          return;
         } else {
           selectState.p1Ready = !selectState.p1Ready;
           audio.playUiConfirm(selectState.p1Ready);
@@ -3084,7 +3577,12 @@ function bootstrap(): void {
         return;
       }
 
-      if (isRightPanel && selectState.mode !== 'story' && selectState.mode !== 'lan_host') {
+      if (
+        isRightPanel &&
+        selectState.mode !== 'story' &&
+        selectState.mode !== 'roguelite' &&
+        selectState.mode !== 'lan_host'
+      ) {
         if (!selectState.p2Ready && wx < 500) {
           selectState.p2Index = cycleIndex(selectState.p2Index, -1);
           focusCarouselOnIndex(selectState.p2Index, 2);
@@ -3188,7 +3686,8 @@ function bootstrap(): void {
       if (
         postFightState.mode === 'local' ||
         postFightState.mode === 'lan_host' ||
-        postFightState.mode === 'story'
+        postFightState.mode === 'story' ||
+        postFightState.mode === 'roguelite'
       ) {
         const rects = getPostFightButtonRects(postFightState);
         for (const r of rects) {
@@ -3198,6 +3697,103 @@ function bootstrap(): void {
             return;
           }
         }
+      }
+      return;
+    }
+
+    // Toque / clique nas telas do Modo Rogue-Lite (Resumo, Loja Temporária, Loja Permanente)
+    if (screen === 'roguelite_summary' && activeRogueliteRun && lastRogueliteBreakdown) {
+      audio.unlock();
+      const layout = getRogueliteSummaryLayout();
+      if (
+        wx >= layout.shopBtn.x &&
+        wx <= layout.shopBtn.x + layout.shopBtn.w &&
+        wy >= layout.shopBtn.y &&
+        wy <= layout.shopBtn.y + layout.shopBtn.h
+      ) {
+        rogueliteSummarySelected = 0;
+        confirmRogueliteSummaryAction();
+      } else if (
+        wx >= layout.skipBtn.x &&
+        wx <= layout.skipBtn.x + layout.skipBtn.w &&
+        wy >= layout.skipBtn.y &&
+        wy <= layout.skipBtn.y + layout.skipBtn.h
+      ) {
+        rogueliteSummarySelected = 1;
+        confirmRogueliteSummaryAction();
+      }
+      return;
+    }
+
+    if (screen === 'roguelite_shop' && activeRogueliteRun) {
+      audio.unlock();
+      const profile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+      const layout = getRogueliteTempShopLayout(
+        activeRogueliteRun.currentShopOfferIds,
+        profile.permanentUpgrades.rerollUnlocked
+      );
+      for (let i = 0; i < layout.cards.length; i++) {
+        const c = layout.cards[i];
+        if (wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
+          rogueliteTempShopSelected = i;
+          confirmRogueliteTempShopAction();
+          return;
+        }
+      }
+      if (
+        layout.rerollBtn &&
+        wx >= layout.rerollBtn.x &&
+        wx <= layout.rerollBtn.x + layout.rerollBtn.w &&
+        wy >= layout.rerollBtn.y &&
+        wy <= layout.rerollBtn.y + layout.rerollBtn.h
+      ) {
+        rogueliteTempShopSelected = layout.cards.length;
+        confirmRogueliteTempShopAction();
+        return;
+      }
+      if (
+        wx >= layout.nextFightBtn.x &&
+        wx <= layout.nextFightBtn.x + layout.nextFightBtn.w &&
+        wy >= layout.nextFightBtn.y &&
+        wy <= layout.nextFightBtn.y + layout.nextFightBtn.h
+      ) {
+        rogueliteTempShopSelected = layout.rerollBtn
+          ? layout.cards.length + 1
+          : layout.cards.length;
+        confirmRogueliteTempShopAction();
+      }
+      return;
+    }
+
+    if (screen === 'roguelite_perm_shop') {
+      audio.unlock();
+      const layout = getRoguelitePermShopLayout(Boolean(rogueliteEndRunSummary));
+      for (let i = 0; i < layout.cards.length; i++) {
+        const c = layout.cards[i];
+        if (wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
+          roguelitePermShopSelected = i;
+          confirmRoguelitePermShopAction();
+          return;
+        }
+      }
+      if (
+        wx >= layout.startRunBtn.x &&
+        wx <= layout.startRunBtn.x + layout.startRunBtn.w &&
+        wy >= layout.startRunBtn.y &&
+        wy <= layout.startRunBtn.y + layout.startRunBtn.h
+      ) {
+        roguelitePermShopSelected = layout.cards.length;
+        confirmRoguelitePermShopAction();
+        return;
+      }
+      if (
+        wx >= layout.backBtn.x &&
+        wx <= layout.backBtn.x + layout.backBtn.w &&
+        wy >= layout.backBtn.y &&
+        wy <= layout.backBtn.y + layout.backBtn.h
+      ) {
+        roguelitePermShopSelected = layout.cards.length + 1;
+        confirmRoguelitePermShopAction();
       }
       return;
     }
@@ -3361,6 +3957,53 @@ function bootstrap(): void {
       return;
     }
 
+    if (screen === 'roguelite_summary' && activeRogueliteRun && lastRogueliteBreakdown) {
+      if (pad0.leftEdge || pad0.rightEdge || pad0.upEdge || pad0.downEdge) {
+        rogueliteSummarySelected = rogueliteSummarySelected === 0 ? 1 : 0;
+        audio.playUiMove();
+      } else if (pad0.confirmPressed || pad0.startPressed) {
+        confirmRogueliteSummaryAction();
+      }
+      return;
+    }
+
+    if (screen === 'roguelite_shop' && activeRogueliteRun) {
+      const profile = loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+      const layout = getRogueliteTempShopLayout(
+        activeRogueliteRun.currentShopOfferIds,
+        profile.permanentUpgrades.rerollUnlocked
+      );
+      const totalItems = layout.cards.length + (layout.rerollBtn ? 2 : 1);
+      if (pad0.leftEdge || pad0.upEdge) {
+        rogueliteTempShopSelected = (rogueliteTempShopSelected - 1 + totalItems) % totalItems;
+        audio.playUiMove();
+      } else if (pad0.rightEdge || pad0.downEdge) {
+        rogueliteTempShopSelected = (rogueliteTempShopSelected + 1) % totalItems;
+        audio.playUiMove();
+      } else if (pad0.confirmPressed || pad0.startPressed) {
+        confirmRogueliteTempShopAction();
+      }
+      return;
+    }
+
+    if (screen === 'roguelite_perm_shop') {
+      const layout = getRoguelitePermShopLayout(Boolean(rogueliteEndRunSummary));
+      const totalItems = layout.cards.length + 2;
+      if (pad0.leftEdge || pad0.upEdge) {
+        roguelitePermShopSelected = (roguelitePermShopSelected - 1 + totalItems) % totalItems;
+        audio.playUiMove();
+      } else if (pad0.rightEdge || pad0.downEdge) {
+        roguelitePermShopSelected = (roguelitePermShopSelected + 1) % totalItems;
+        audio.playUiMove();
+      } else if (pad0.confirmPressed || pad0.startPressed) {
+        confirmRoguelitePermShopAction();
+      } else if (pad0.cancelPressed) {
+        audio.playUiConfirm(false);
+        openSelectScreen('roguelite');
+      }
+      return;
+    }
+
     if (screen === 'menu') {
       if (menuState.changelogOpen) {
         if (pad0.cancelPressed || pad0.confirmPressed || pad0.startPressed) {
@@ -3383,10 +4026,10 @@ function bootstrap(): void {
       } else if (pad0.downEdge) {
         menuState.selectedIndex = (menuState.selectedIndex + 1) % MENU_ITEM_COUNT;
         audio.playUiMove();
-      } else if (menuState.selectedIndex === 1 && (pad0.leftEdge || pad0.rightEdge)) {
+      } else if (menuState.selectedIndex === 2 && (pad0.leftEdge || pad0.rightEdge)) {
         menuState.difficulty = cycleDifficulty(menuState.difficulty, pad0.leftEdge ? -1 : 1);
         audio.playUiMove();
-      } else if (menuState.selectedIndex === 4 && (pad0.leftEdge || pad0.rightEdge)) {
+      } else if (menuState.selectedIndex === 5 && (pad0.leftEdge || pad0.rightEdge)) {
         menuState.tournamentSubmode = cycleTournamentSubmode(
           menuState.tournamentSubmode,
           pad0.leftEdge ? -1 : 1
@@ -3550,6 +4193,30 @@ function bootstrap(): void {
         }
         return;
       }
+      if (selectState.mode === 'roguelite') {
+        if (pad0.leftEdge) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, -1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
+          audio.playUiMove();
+        } else if (pad0.rightEdge) {
+          selectState.p1Index = cycleIndex(selectState.p1Index, 1);
+          focusCarouselOnIndex(selectState.p1Index, 1);
+          audio.playUiMove();
+        } else if (pad0.upEdge || pad0.downEdge) {
+          selectState.rogueliteActionIndex = selectState.rogueliteActionIndex === 1 ? 0 : 1;
+          audio.playUiMove();
+        }
+        if (pad0.confirmPressed || pad0.startPressed) {
+          const picked = roster[selectState.p1Index % roster.length];
+          audio.playUiConfirm(true);
+          if ((selectState.rogueliteActionIndex ?? 0) === 1) {
+            openRoguelitePermShop(picked.id, null);
+          } else {
+            startNewRogueliteRun(picked.id);
+          }
+        }
+        return;
+      }
       if (selectState.mode === '1p_cpu') {
         if (!selectState.p1Ready) {
           if (pad0.leftEdge) {
@@ -3625,10 +4292,12 @@ function bootstrap(): void {
     if (screen === 'post_fight' && postFightState) {
       if (
         postFightState.mode === 'story' ||
+        postFightState.mode === 'roguelite' ||
         postFightState.mode === 'local' ||
         postFightState.mode === 'lan_host'
       ) {
-        const optionCount = postFightState.mode === 'story' ? 2 : 3;
+        const optionCount =
+          postFightState.mode === 'story' || postFightState.mode === 'roguelite' ? 2 : 3;
         if (pad0.leftEdge || pad1.leftEdge) {
           postFightState.selectedOption =
             (postFightState.selectedOption + optionCount - 1) % optionCount;
@@ -3863,7 +4532,10 @@ function bootstrap(): void {
     const arrowY =
       (pressedKeys.has('ArrowDown') ? 1 : 0) - (pressedKeys.has('ArrowUp') ? 1 : 0);
 
-    const isSinglePlayerCpu = selectState.mode === '1p_cpu' || selectState.mode === 'story';
+    const isSinglePlayerCpu =
+      selectState.mode === '1p_cpu' ||
+      selectState.mode === 'story' ||
+      selectState.mode === 'roguelite';
     const p1MoveX = isSinglePlayerCpu
       ? Math.sign(p1KeyX + arrowX + pad0.moveX + latestTouchInput.moveX)
       : Math.sign(p1KeyX + pad0.moveX + latestTouchInput.moveX);
@@ -4094,6 +4766,50 @@ function bootstrap(): void {
     } else if (screen === 'story_real_ending' && storyState) {
       storyState.animTime += frameDt;
       renderStoryRealEndingScreen(ctx, storyState, assets, { muted: audio.muted });
+    } else if (
+      screen === 'roguelite_summary' &&
+      activeRogueliteRun &&
+      lastRogueliteBreakdown
+    ) {
+      const rlFighter =
+        allFighters.find((f) => f.id === activeRogueliteRun!.fighterId) ?? roster[0];
+      renderRogueliteSummaryScreen(
+        ctx,
+        activeRogueliteRun,
+        lastRogueliteBreakdown,
+        rlFighter,
+        rogueliteSummarySelected,
+        assets,
+        { muted: audio.muted }
+      );
+    } else if (screen === 'roguelite_shop' && activeRogueliteRun) {
+      const rlFighter =
+        allFighters.find((f) => f.id === activeRogueliteRun!.fighterId) ?? roster[0];
+      const rlProfile =
+        rogueliteProfile ?? loadFighterRogueliteProfile(activeRogueliteRun.fighterId);
+      renderRogueliteTempShopScreen(
+        ctx,
+        activeRogueliteRun,
+        rlProfile,
+        rlFighter,
+        rogueliteTempShopSelected,
+        assets,
+        { muted: audio.muted }
+      );
+    } else if (screen === 'roguelite_perm_shop') {
+      const fid =
+        roguelitePermShopFighterId ?? roster[selectState.p1Index % roster.length]?.id ?? roster[0].id;
+      const rlFighter = allFighters.find((f) => f.id === fid) ?? roster[0];
+      const rlProfile = rogueliteProfile ?? loadFighterRogueliteProfile(fid);
+      renderRoguelitePermShopScreen(
+        ctx,
+        rlProfile,
+        rlFighter,
+        roguelitePermShopSelected,
+        rogueliteEndRunSummary,
+        assets,
+        { muted: audio.muted }
+      );
     } else if (screen === 'post_fight' && postFightState) {
       postFightState.animTime += frameDt;
       if (
@@ -4224,12 +4940,18 @@ function bootstrap(): void {
         : selectState.mode === 'lan_host' || selectState.mode === 'lan_client'
           ? 'P1 (HOST)'
           : 'P1';
+      const rogueliteStageCfg =
+        selectState.mode === 'roguelite' && activeRogueliteRun
+          ? getRogueliteStageConfig(activeRogueliteRun.currentStage)
+          : null;
       const storyOpp = selectState.mode === 'story' && storyState ? getCurrentStoryOpponent(storyState) : null;
       const p2Tag = activeTournamentMatchId
         ? tournamentP2IsCpu
           ? 'CPU'
           : 'P2'
-        : storyOpp
+        : rogueliteStageCfg
+          ? rogueliteStageCfg.label
+          : storyOpp
           ? storyState?.inUnderworld
             ? storyOpp.isFinalBoss
               ? `CHEFE SUPREMO · ${storyOpp.countryName.toUpperCase()}`

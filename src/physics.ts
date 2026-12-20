@@ -1,3 +1,4 @@
+import type { MatchPointsBreakdown } from './roguelite';
 import { getNemesisReaction, type NemesisIntroReaction, type NemesisReactionsMap } from './nemesis';
 
 export const WORLD_WIDTH = 800;
@@ -921,6 +922,7 @@ export interface FighterMatchStats {
 
 export type PostFightMode =
   | 'story'
+  | 'roguelite'
   | 'local'
   | 'lan_host'
   | 'lan_client'
@@ -936,6 +938,7 @@ export interface PostFightState {
   quote: string;
   loseQuote?: string;
   isNemesisQuote?: boolean;
+  rogueliteBreakdown?: MatchPointsBreakdown;
   animTime: number;
   selectedOption: number;
   mode: PostFightMode;
@@ -946,6 +949,59 @@ export interface PostFightState {
 }
 
 export type SpecialPhase = 'none' | 'windup' | 'active' | 'recovery';
+
+export interface FighterCombatMods {
+  /** Multiplicador extra de velocidade (soft cap +32% -> máx 1.32). */
+  moveSpeedMultiplier: number;
+  /** Multiplicador de cooldown/duração de soco (soft cap -35% -> mín 0.65). */
+  punchCooldownMultiplier: number;
+  /** Dano bônus em socos normais. */
+  normalDamageBonus: number;
+  /** Dano bônus em Golpe Especial. */
+  specialDamageBonus: number;
+  /** Golpes absorvidos sem pontuar no round (Água de Coco). */
+  shieldHitsRemaining: number;
+  /** Multiplicador de duração do stun recebido (Rapadura com Queijo). */
+  stunDurationMultiplier: number;
+  /** Multiplicador extra de ganho de barra de especial (Gengibre com Mel). */
+  specialGainMultiplier: number;
+  /** Multiplicador extra de alcance dos braços (Suco de Beterraba). */
+  reachMultiplier: number;
+  /** Multiplicador de bônus de Counter Hit (Bala de Menta). */
+  counterHitBonusMultiplier: number;
+  /** Quando true (Rogue-Lite sem secondSpecialUnlocked), bloqueia o 2º Especial. */
+  lockSecondarySpecial: boolean;
+}
+
+export function createDefaultFighterCombatMods(): FighterCombatMods {
+  return {
+    moveSpeedMultiplier: 1,
+    punchCooldownMultiplier: 1,
+    normalDamageBonus: 0,
+    specialDamageBonus: 0,
+    shieldHitsRemaining: 0,
+    stunDurationMultiplier: 1,
+    specialGainMultiplier: 1,
+    reachMultiplier: 1,
+    counterHitBonusMultiplier: 1,
+    lockSecondarySpecial: false,
+  };
+}
+
+export function applyFighterCombatMods(
+  fighter: Fighter,
+  mods: Partial<FighterCombatMods>,
+  startingSpecialMeter = 0
+): void {
+  fighter.combatMods = {
+    ...fighter.combatMods,
+    ...mods,
+  };
+  if (startingSpecialMeter > 0) {
+    fighter.specialMeter = Math.min(100, Math.max(fighter.specialMeter, startingSpecialMeter));
+    fighter.isSpecialReady = fighter.specialMeter >= 100;
+  }
+}
 
 export interface HeadReactionEffect {
   type: NemesisIntroReaction;
@@ -972,6 +1028,8 @@ export interface Fighter {
   fearTimer: number;
   /** Reação modular de Nêmesis / Rivalidade exibida acima da cabeça no início da luta. */
   headReaction: HeadReactionEffect | null;
+  /** Modificadores dinâmicos de combate (usados no modo Rogue-Lite; neutros nos demais modos). */
+  combatMods: FighterCombatMods;
   knockbackVx: number;
   knockbackVy: number;
   punchCooldownTimer: number;
@@ -1127,6 +1185,8 @@ export interface GameState {
   shakeTimer: number;
   shakeIntensity: number;
   matchEndDelay: number;
+  /** Verdadeiro se o golpe que marcou o último ponto da partida foi um Golpe Especial. */
+  lastScoringHitWasSpecial: boolean;
   floatingEffects: FloatingEffect[];
   impactSparks: ImpactSpark[];
   particles: ImpactParticle[];
@@ -1151,6 +1211,7 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     hitFlashTimer: 0,
     fearTimer: 0,
     headReaction: null,
+    combatMods: createDefaultFighterCombatMods(),
     knockbackVx: 0,
     knockbackVy: 0,
     punchCooldownTimer: 0,
@@ -1235,6 +1296,7 @@ export function createInitialGameState(
     shakeTimer: 0,
     shakeIntensity: 0,
     matchEndDelay: 0,
+    lastScoringHitWasSpecial: false,
     floatingEffects: [],
     impactSparks: [],
     particles: [],
@@ -1354,7 +1416,8 @@ export function getFighterGeometry(fighter: Fighter): FighterGeometry {
     const sideSign = side === 'top' ? -1 : 1;
     const isPunchingThisArm = fighter.punch.active && fighter.punch.arm === side;
     const ext = isPunchingThisArm ? getPunchExtension(fighter.punch) : 0;
-    const reachMult = fighter.profile.stats?.reachMultiplier ?? 1.0;
+    const reachMult =
+      (fighter.profile.stats?.reachMultiplier ?? 1.0) * fighter.combatMods.reachMultiplier;
     const maxReach =
       fighter.punch.kind === 'special'
         ? FIGHTER_CONSTANTS.specialPunchReach
@@ -1788,7 +1851,9 @@ function spawnSpecialParticles(
 
 function addSpecialMeter(fighter: Fighter, amount: number, state: GameState): void {
   if (fighter.specialActive || amount <= 0) return;
-  const gainMult = fighter.profile.stats?.specialGainMultiplier ?? 1.0;
+  const gainMult =
+    (fighter.profile.stats?.specialGainMultiplier ?? 1.0) *
+    fighter.combatMods.specialGainMultiplier;
   const wasReady = fighter.isSpecialReady;
   fighter.specialMeter = Math.min(100, fighter.specialMeter + amount * gainMult);
   fighter.isSpecialReady = fighter.specialMeter >= 100;
@@ -1884,7 +1949,9 @@ function startSpecial(
   const holdingDiagonal = Boolean(input && input.moveX !== 0 && input.moveY !== 0);
   const isAtari = attacker.profile.id === 'atari';
   const useSecondary = Boolean(
-    attacker.profile.secondarySpecial && (isAtari ? holdingBack : holdingBack || holdingDiagonal)
+    attacker.profile.secondarySpecial &&
+      !attacker.combatMods.lockSecondarySpecial &&
+      (isAtari ? holdingBack : holdingBack || holdingDiagonal)
   );
   const special = useSecondary
     ? (attacker.profile.secondarySpecial as SpecialConfig)
@@ -2086,6 +2153,39 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
   if (hitsNose && !interceptsGuardFront) {
     attacker.punch.hitResolved = true;
 
+    // Escudo de Água de Coco (Rogue-Lite): absorve o golpe sem pontuar
+    if (defender.combatMods.shieldHitsRemaining > 0) {
+      defender.combatMods.shieldHitsRemaining -= 1;
+      defender.hitFlashTimer = 0.2;
+      defender.knockbackVx = attacker.facing * FIGHTER_CONSTANTS.blockPushSpeed * 1.4;
+      state.floatingEffects.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y - 24,
+        vy: -55,
+        text: 'ESCUDO!',
+        color: '#38BDF8',
+        elapsed: 0,
+        duration: 0.78,
+        scale: 1.25,
+      });
+      state.impactSparks.push({
+        x: defGeom.nose.x,
+        y: defGeom.nose.y,
+        color: '#38BDF8',
+        radius: 30,
+        elapsed: 0,
+        duration: 0.22,
+      });
+      state.events.push({
+        type: 'blocked',
+        attackerId: attacker.id,
+        defenderId: defender.id,
+        x: defGeom.nose.x,
+        y: defGeom.nose.y,
+      });
+      return;
+    }
+
     if (isSpecial) {
       const special = getActiveSpecialConfig(attacker);
 
@@ -2174,9 +2274,13 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         return;
       }
 
-      const points = Math.max(1, Math.round(special.damagePoints));
+      const points = Math.max(
+        1,
+        Math.round(special.damagePoints + attacker.combatMods.specialDamageBonus)
+      );
       attacker.score = Math.min(KO_SCORE, attacker.score + points);
       attacker.specialHits += 1;
+      state.lastScoringHitWasSpecial = true;
 
       // Especial 1 do Atari ("Glitch"): ativa intangibilidade de 1.5s + partículas de falha de cartucho
       if (special.effectType === 'atari_glitch') {
@@ -2203,11 +2307,12 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
         }
       }
 
-      // Breve stun extra ("ofuscado pelo flash") no Soco Fotográfico do All-Z
-      defender.stunTimer =
+      // Breve stun extra ("ofuscado pelo flash") no Soco Fotográfico do All-Z, escalado por Rapadura com Queijo
+      const rawSpecialStun =
         special.effectType === 'camera_flash_punch'
           ? FIGHTER_CONSTANTS.specialStunDuration + 0.22
           : FIGHTER_CONSTANTS.specialStunDuration;
+      defender.stunTimer = rawSpecialStun * defender.combatMods.stunDurationMultiplier;
       defender.hitFlashTimer = special.effectType === 'camera_flash_punch' ? 0.45 : 0.34;
       defender.punch.active = false;
       cancelSpecial(defender, state);
@@ -2328,10 +2433,19 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
     }
 
     const basePoints: 1 | 2 = attacker.punch.kind === 'short' ? 2 : 1;
-    const isCounterHit = defender.specialActive && defender.specialPhase !== 'recovery';
-    const points = isCounterHit ? basePoints + 1 : basePoints;
+    const expandedCounterWindow =
+      attacker.combatMods.counterHitBonusMultiplier > 1 &&
+      defender.specialActive &&
+      defender.punch.elapsed <= defender.punch.duration * 0.82;
+    const isCounterHit =
+      (defender.specialActive && defender.specialPhase !== 'recovery') || expandedCounterWindow;
+    const counterBonusPoints = isCounterHit
+      ? Math.max(1, Math.round(attacker.combatMods.counterHitBonusMultiplier))
+      : 0;
+    const points = basePoints + attacker.combatMods.normalDamageBonus + counterBonusPoints;
 
     attacker.score = Math.min(KO_SCORE, attacker.score + points);
+    state.lastScoringHitWasSpecial = false;
     if (basePoints === 2) {
       attacker.heavyHits += 1;
     } else {
@@ -2343,9 +2457,11 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
       basePoints === 2
         ? FIGHTER_CONSTANTS.specialGainHeavyHit
         : FIGHTER_CONSTANTS.specialGainLightHit;
+    const counterMeterGain =
+      FIGHTER_CONSTANTS.counterSpecialGainBonus * attacker.combatMods.counterHitBonusMultiplier;
     addSpecialMeter(
       attacker,
-      isCounterHit ? baseMeterGain + FIGHTER_CONSTANTS.counterSpecialGainBonus : baseMeterGain,
+      isCounterHit ? baseMeterGain + counterMeterGain : baseMeterGain,
       state
     );
     addSpecialMeter(defender, FIGHTER_CONSTANTS.specialGainTakenHit, state);
@@ -2354,14 +2470,21 @@ function evaluatePunchHit(attacker: Fighter, defender: Fighter, state: GameState
     cancelSpecial(defender, state);
 
     if (isCounterHit) {
-      defender.stunTimer = FIGHTER_CONSTANTS.counterStunDuration;
-      defender.counterStunTimer = FIGHTER_CONSTANTS.counterStunDuration;
+      const counterStun =
+        FIGHTER_CONSTANTS.counterStunDuration *
+        attacker.combatMods.counterHitBonusMultiplier *
+        defender.combatMods.stunDurationMultiplier;
+      defender.stunTimer = counterStun;
+      defender.counterStunTimer = counterStun;
       defender.hitFlashTimer = 0.36;
       state.counterHitFreezeTimer = FIGHTER_CONSTANTS.counterHitFreezeDuration;
       state.counterHitBannerTimer = 0.92;
       state.counterHitAttackerId = attacker.id;
     } else {
-      defender.stunTimer = Math.max(defender.stunTimer, FIGHTER_CONSTANTS.stunDuration);
+      defender.stunTimer = Math.max(
+        defender.stunTimer,
+        FIGHTER_CONSTANTS.stunDuration * defender.combatMods.stunDurationMultiplier
+      );
       defender.hitFlashTimer = 0.22;
     }
 
@@ -2861,7 +2984,8 @@ function stepFighter(
     if (fighter.punch.elapsed >= fighter.punch.duration) {
       const wasSpecialPunch = fighter.specialActive || fighter.punch.kind === 'special';
       fighter.punch.active = false;
-      fighter.punchCooldownTimer = FIGHTER_CONSTANTS.punchCooldown;
+      fighter.punchCooldownTimer =
+        FIGHTER_CONSTANTS.punchCooldown * fighter.combatMods.punchCooldownMultiplier;
       if (wasSpecialPunch) {
         // Preserva o buff pós-golpe do Atari apenas na conclusão natural do golpe (cancelSpecial limpa em Counter Hit/KO/restart)
         const keepIntangible = fighter.isIntangible && fighter.intangibleTimer > 0;
@@ -3063,7 +3187,8 @@ function stepFighter(
       my *= invSqrt2;
     }
 
-    const speedMult = fighter.profile.stats?.speedMultiplier ?? 1.0;
+    const speedMult =
+      (fighter.profile.stats?.speedMultiplier ?? 1.0) * fighter.combatMods.moveSpeedMultiplier;
     const speedFactor = fighter.specialActive ? 0.35 : fighter.punch.active ? 0.68 : 1.0;
     fighter.x += mx * FIGHTER_CONSTANTS.moveSpeed * speedMult * speedFactor * dt;
     fighter.y += my * FIGHTER_CONSTANTS.moveSpeed * speedMult * speedFactor * dt;
