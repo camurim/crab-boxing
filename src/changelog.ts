@@ -11,10 +11,10 @@ export interface ChangelogData {
 }
 
 export const DEFAULT_CHANGELOG: ChangelogData = {
-  currentVersion: 'v1.4',
+  currentVersion: 'v0.1.1',
   releases: [
     {
-      version: 'v1.4',
+      version: 'v0.1.1',
       date: '2026-12',
       title: 'Modo Rogue-Lite, Nêmesis, Novo Elenco & Multiplataforma',
       highlights: [
