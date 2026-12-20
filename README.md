@@ -260,3 +260,23 @@ make update-docs
 # 5. Abrir no Android Studio
 npm run android:open
 ```
+
+## Publicação Automática de Release (GitHub Actions)
+
+Para publicar uma nova versão (Linux, Windows, Android APK, manual `.docx` e `SHA256SUMS.txt`) sem risco de criar a tag antes do commit ou conflitar com o workflow de CI, use o script parametrizado `scripts/release.sh`:
+
+```bash
+# Publica uma nova tag (valida build/testes locais, faz push e acompanha apenas o workflow de Release)
+./scripts/release.sh v0.1.2
+
+# Se houver alterações pendentes, commita automaticamente antes de criar a tag:
+./scripts/release.sh v0.1.2 -m "feat: novidades da versão 0.1.2"
+
+# Via Makefile:
+make release TAG=v0.1.2
+make release TAG=v0.1.2 MSG="feat: novidades da versão 0.1.2"
+
+# Simular sem alterar Git (dry-run) ou consultar todas as opções:
+./scripts/release.sh v0.1.2 --dry-run
+./scripts/release.sh --help
+```

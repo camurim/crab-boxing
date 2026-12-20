@@ -1,4 +1,4 @@
-.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
+.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows release run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
 
 install:
 	npm install
@@ -28,6 +28,13 @@ package-linux:
 
 package-windows:
 	./scripts/package-releases.sh windows
+
+release:
+	@if [ -z "$(TAG)" ]; then \
+		echo "Uso: make release TAG=v0.1.2 [MSG=\"mensagem de commit\"]"; \
+		exit 1; \
+	fi
+	./scripts/release.sh "$(TAG)" $(if $(MSG),-m "$(MSG)",)
 
 run: build-all
 	./crab-boxing
