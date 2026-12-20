@@ -30,6 +30,13 @@ import {
   type TournamentNetMessage,
 } from './net';
 import {
+  getMatchupLoseQuote,
+  getMatchupWinQuote,
+  hasNemesisWinQuote,
+  isValidNemesisReactions,
+  type NemesisIntroReaction,
+} from './nemesis';
+import {
   DEFAULT_FIGHTER_PROFILES,
   DEFAULT_SPECIAL_CONFIG,
   DEFAULT_WIN_QUOTES,
@@ -37,7 +44,6 @@ import {
   WORLD_WIDTH,
   cancelSpecial,
   createInitialGameState,
-  getFighterWinQuotes,
   getPlayableFighters,
   stepGame,
   type FighterInput,
@@ -299,6 +305,7 @@ function isValidFighterProfile(raw: unknown): raw is FighterProfile {
     isOptionalBoolean(obj.secret) &&
     isOptionalString(obj.nemesisId) &&
     isOptionalStringArray(obj.nemesisWinQuotes) &&
+    isValidNemesisReactions(obj.nemesisReactions) &&
     isOptionalBoolean(obj.konamiUnlock) &&
     isOptionalBoolean(obj.piBackdoorUnlock) &&
     isOptionalBoolean(obj.unlockable) &&
@@ -968,6 +975,7 @@ function bootstrap(): void {
           p2PunchQueued = false;
           screen = 'match';
           audio.playBell();
+          playMatchNemesisIntros(msg.p1IntroReaction, msg.p2IntroReaction);
         }
         break;
 
@@ -1089,6 +1097,23 @@ function bootstrap(): void {
     }
   };
 
+  const playMatchNemesisIntros = (
+    p1Override?: NemesisIntroReaction | null,
+    p2Override?: NemesisIntroReaction | null
+  ): void => {
+    const reactions: Array<NemesisIntroReaction | null | undefined> = [
+      p1Override !== undefined ? p1Override : state.fighters[0].headReaction?.type,
+      p2Override !== undefined ? p2Override : state.fighters[1].headReaction?.type,
+    ];
+    let delay = 0.08;
+    for (const r of reactions) {
+      if (r) {
+        audio.playNemesisReaction(r, delay);
+        delay += 0.22;
+      }
+    }
+  };
+
   const launchTournamentFight = (): void => {
     const match = findMatchById(tournamentState.rounds, tournamentState.currentMatchId);
     if (!match || !match.playerA || !match.playerB) return;
@@ -1119,6 +1144,7 @@ function bootstrap(): void {
       audio.playTimeWarp();
     }
     audio.playBell();
+    playMatchNemesisIntros();
 
     if (tournamentState.mode === 'lan_host') {
       tournamentLan.send({
@@ -1126,6 +1152,8 @@ function bootstrap(): void {
         matchId: match.id,
         p1PeerId: tournamentP1PeerId,
         p2PeerId: tournamentP2PeerId,
+        p1IntroReaction: state.fighters[0].headReaction?.type ?? null,
+        p2IntroReaction: state.fighters[1].headReaction?.type ?? null,
       });
       tournamentLan.send({ type: 'tournament_match_state', state });
     }
@@ -1204,8 +1232,11 @@ function bootstrap(): void {
     const winReason = state.winReason ?? (state.status === 'ko' ? 'ko' : winnerId === 0 ? 'draw' : 'points');
     const winnerProfile = winnerId === 2 ? f2.profile : f1.profile;
     const loserProfile = winnerId === 2 ? f1.profile : f2.profile;
-    const quotes = getFighterWinQuotes(winnerProfile, winnerId === 0 ? undefined : loserProfile.id);
-    const quote = quotes[Math.floor(Math.random() * quotes.length)] ?? DEFAULT_WIN_QUOTES[0];
+    const quote = getMatchupWinQuote(winnerProfile, winnerId === 0 ? undefined : loserProfile);
+    const loseQuote =
+      winnerId === 0 ? undefined : (getMatchupLoseQuote(loserProfile, winnerProfile) ?? undefined);
+    const isNemesisQuote =
+      winnerId !== 0 && hasNemesisWinQuote(winnerProfile, loserProfile);
 
     let p1Label = 'P1';
     const currentStoryOpp =
@@ -1262,6 +1293,8 @@ function bootstrap(): void {
         specialHits: f2.specialHits,
       },
       quote,
+      loseQuote,
+      isNemesisQuote,
       animTime: 0,
       selectedOption: 0,
       mode: pfMode,
@@ -1396,6 +1429,7 @@ function bootstrap(): void {
       audio.playTimeWarp();
     }
     audio.playBell();
+    playMatchNemesisIntros();
   };
 
   const startMatch = (): void => {
@@ -1412,12 +1446,15 @@ function bootstrap(): void {
       audio.playTimeWarp();
     }
     audio.playBell();
+    playMatchNemesisIntros();
 
     if (selectState.mode === 'lan_host') {
       lanSession.send({
         type: 'match_start',
         p1Index: selectState.p1Index,
         p2Index: selectState.p2Index,
+        p1IntroReaction: state.fighters[0].headReaction?.type ?? null,
+        p2IntroReaction: state.fighters[1].headReaction?.type ?? null,
       });
       lanSession.send({ type: 'state_sync', state });
     }
@@ -1498,6 +1535,7 @@ function bootstrap(): void {
             audio.playTimeWarp();
           }
           audio.playBell();
+          playMatchNemesisIntros(msg.p1IntroReaction, msg.p2IntroReaction);
         }
         break;
 

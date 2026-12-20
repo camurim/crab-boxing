@@ -1,3 +1,4 @@
+import type { NemesisIntroReaction } from './nemesis';
 import type { CombatEvent } from './physics';
 
 export class ArcadeAudio {
@@ -248,6 +249,56 @@ export class ArcadeAudio {
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.tone(ctx, ctx.currentTime, 180, 125, 0.09, 'sawtooth', 0.07);
+  }
+
+  /** Efeitos cômicos curtos de introdução quando há reação de nêmesis/rivalidade no início do round. */
+  public playNemesisReaction(reaction: NemesisIntroReaction, delaySeconds = 0.08): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + Math.max(0, delaySeconds);
+
+    switch (reaction) {
+      case 'fear': {
+        // Susto clássico estilo alert ("!") + leve tremor sonoro de calafrio
+        this.tone(ctx, now, 740, 1480, 0.14, 'square', 0.11);
+        this.tone(ctx, now + 0.02, 1108.73, 1480, 0.16, 'triangle', 0.12);
+        // Tremor sonoro rápido (0.55s..1.05s)
+        for (let i = 0; i < 6; i++) {
+          const t = now + 0.52 + i * 0.075;
+          const freq = i % 2 === 0 ? 195 : 225;
+          this.tone(ctx, t, freq, freq * 0.96, 0.06, 'triangle', 0.08);
+        }
+        break;
+      }
+      case 'disdain': {
+        // "Humph!" nasal curto descendente + leve bufo de desprezo
+        this.tone(ctx, now, 320, 155, 0.18, 'sawtooth', 0.1);
+        this.tone(ctx, now + 0.04, 240, 130, 0.16, 'triangle', 0.09);
+        this.filteredNoise(ctx, now, 0.14, 'bandpass', 720, 1.8, 0.12);
+        break;
+      }
+      case 'secret_crush': {
+        // Dois plims agudos fofinhos (subindo) + som seco rápido na hora de disfarçar (~1.3s)
+        this.tone(ctx, now, 987.77, 1046.5, 0.14, 'sine', 0.12);
+        this.tone(ctx, now + 0.18, 1318.51, 1567.98, 0.18, 'sine', 0.13);
+        this.tone(ctx, now + 0.18, 659.25, 783.99, 0.16, 'triangle', 0.07);
+        // Disfarce rápido em ~1.3s
+        this.tone(ctx, now + 1.3, 540, 260, 0.08, 'triangle', 0.12);
+        this.filteredNoise(ctx, now + 1.3, 0.06, 'highpass', 1600, 1.2, 0.11);
+        break;
+      }
+      case 'anger': {
+        // Rosnado grave + acento curto de raiva
+        this.tone(ctx, now, 135, 88, 0.22, 'sawtooth', 0.12);
+        this.tone(ctx, now + 0.08, 220, 175, 0.16, 'square', 0.08);
+        break;
+      }
+      case 'sweat': {
+        // Apito descendente cômico de gotinha de suor
+        this.tone(ctx, now, 620, 320, 0.2, 'sine', 0.1);
+        break;
+      }
+    }
   }
 
   /** Gongo metálico único (início ou fim de round por tempo). */

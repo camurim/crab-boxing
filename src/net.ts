@@ -1,3 +1,4 @@
+import type { NemesisIntroReaction } from './nemesis';
 import type { GameState, PostFightState } from './physics';
 import type { BracketMatch, CampaignSummary, TournamentParticipant } from './tournament';
 
@@ -22,7 +23,13 @@ export type NetMessage =
       p1Ready: boolean;
       p2Ready: boolean;
     }
-  | { type: 'match_start'; p1Index: number; p2Index: number }
+  | {
+      type: 'match_start';
+      p1Index: number;
+      p2Index: number;
+      p1IntroReaction?: NemesisIntroReaction | null;
+      p2IntroReaction?: NemesisIntroReaction | null;
+    }
   | { type: 'state_sync'; state: GameState }
   | { type: 'post_fight_sync'; postFight: PostFightState }
   | { type: 'back_to_select' }
@@ -182,6 +189,8 @@ export type TournamentNetMessage =
       matchId: string;
       p1PeerId: string | null;
       p2PeerId: string | null;
+      p1IntroReaction?: NemesisIntroReaction | null;
+      p2IntroReaction?: NemesisIntroReaction | null;
     }
   | {
       type: 'tournament_match_state';

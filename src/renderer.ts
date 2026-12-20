@@ -2,6 +2,7 @@ import type { CpuDifficulty } from './ai';
 import type { AssetManager } from './assets';
 import type { ChangelogData } from './changelog';
 import { VIRTUAL_CONTROLS_LAYOUT, type VirtualControlsVisualState } from './input';
+import type { NemesisIntroReaction } from './nemesis';
 import {
   FIGHTER_CONSTANTS,
   HUD_HEIGHT,
@@ -16,6 +17,7 @@ import {
   type FighterMatchStats,
   type FighterProfile,
   type GameState,
+  type HeadReactionEffect,
   type PostFightState,
   type VisualStyle,
 } from './physics';
@@ -2191,6 +2193,308 @@ function drawSpecialAuraEffect(
   ctx.restore();
 }
 
+// ============================================================================
+// REAÇÕES MODULARES DE NÊMESIS / RIVALIDADE ACIMA DA CABEÇA (HeadReactionEffect)
+// ============================================================================
+type HeadReactionRenderer = (
+  ctx: CanvasRenderingContext2D,
+  fighter: Fighter,
+  reaction: HeadReactionEffect
+) => void;
+
+function drawComicSweatDrop(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale = 1
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#38BDF8';
+  ctx.strokeStyle = '#090e14';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.quadraticCurveTo(6.5, 1.5, 0, 7);
+  ctx.quadraticCurveTo(-6.5, 1.5, 0, -8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.beginPath();
+  ctx.arc(-1.8, 0.5, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawComicHeart(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#090e14';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, size * 0.42);
+  ctx.bezierCurveTo(-size * 0.95, -size * 0.15, -size * 0.72, -size * 0.95, 0, -size * 0.35);
+  ctx.bezierCurveTo(size * 0.72, -size * 0.95, size * 0.95, -size * 0.15, 0, size * 0.42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawReactionTagPill(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  tag: string,
+  borderColor: string,
+  textColor: string
+): void {
+  const trimmed = tag.trim();
+  if (!trimmed) return;
+  ctx.save();
+  ctx.font = '800 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  const w = Math.min(168, Math.max(66, ctx.measureText(trimmed).width + 14));
+  const h = 17;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = textColor;
+  ctx.fillText(trimmed, cx, cy + 0.5, w - 10);
+  ctx.restore();
+}
+
+const REACTION_RENDERERS: Record<NemesisIntroReaction, HeadReactionRenderer> = {
+  fear: (ctx, fighter, reaction) => {
+    const t = reaction.elapsed;
+    const baseY = fighter.y - VISUAL_HEAD_RADIUS - 22;
+
+    if (t < 0.6) {
+      // Fase 1 (0.0s..0.6s): Ponto de exclamação vermelho grande "!" saltando acima da cabeça
+      const p = t / 0.6;
+      const bounce = Math.sin(p * Math.PI) * 12;
+      const scale = 0.75 + Math.sin(Math.min(1, p * 2.2) * Math.PI * 0.5) * 0.45;
+      ctx.save();
+      ctx.translate(fighter.x, baseY - bounce);
+      ctx.scale(scale, scale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 32px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#090e14';
+      ctx.strokeText('!', 0, 0);
+      ctx.fillStyle = '#EF4444';
+      ctx.fillText('!', 0, 0);
+      ctx.restore();
+    } else {
+      // Fase 2 (0.6s..2.5s): Gotas azuis de suor frio voando da testa + brilho pálido/azulado piscante
+      const phaseT = t - 0.6;
+      if (Math.floor(phaseT * 14) % 2 === 0) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(147, 197, 253, 0.24)';
+        ctx.beginPath();
+        ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (let i = 0; i < 4; i++) {
+        const cycle = (phaseT * 1.9 + i * 0.25) % 1;
+        const side = i % 2 === 0 ? -1 : 1;
+        const dx = side * (16 + cycle * 28);
+        const dy = -12 - Math.sin(cycle * Math.PI) * 18 + cycle * 24;
+        ctx.save();
+        ctx.globalAlpha = 1 - cycle * 0.75;
+        drawComicSweatDrop(ctx, fighter.x + dx, fighter.y - 12 + dy, 0.92 - cycle * 0.25);
+        ctx.restore();
+      }
+
+      if (reaction.tag) {
+        drawReactionTagPill(ctx, fighter.x, baseY - 12, reaction.tag, '#38BDF8', '#E0F2FE');
+      }
+    }
+  },
+
+  disdain: (ctx, fighter, reaction) => {
+    // Balão de desprezo elitista (sobrancelha arqueada / olhar de nojo + "..." + tag)
+    const t = reaction.elapsed;
+    const bob = Math.sin(t * 4.5) * 2.5;
+    const bx = fighter.x - fighter.facing * 6;
+    const by = fighter.y - VISUAL_HEAD_RADIUS - 28 + bob;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
+    ctx.strokeStyle = '#9333EA';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(bx - 28, by - 14, 56, 26, 11);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sobrancelha arqueada + olhinho semicerrado cartunesco de desprezo
+    ctx.strokeStyle = '#1E1B4B';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx - 16, by - 5);
+    ctx.quadraticCurveTo(bx - 10, by - 9, bx - 4, by - 5);
+    ctx.moveTo(bx - 15, by + 1);
+    ctx.lineTo(bx - 5, by + 1);
+    ctx.stroke();
+
+    // Reticências de desprezo "..."
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#581C87';
+    ctx.fillText('...', bx + 1, by);
+
+    // Pequena nuvem verde/roxa de nojo
+    ctx.fillStyle = 'rgba(163, 230, 53, 0.85)';
+    ctx.beginPath();
+    ctx.arc(bx + 26, by - 10, 4.5, 0, Math.PI * 2);
+    ctx.arc(bx + 32, by - 15, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (reaction.tag && t > 0.35) {
+      drawReactionTagPill(ctx, bx, by - 24, reaction.tag, '#C084FC', '#F3E8FF');
+    }
+  },
+
+  secret_crush: (ctx, fighter, reaction) => {
+    const t = reaction.elapsed;
+    const baseY = fighter.y - VISUAL_HEAD_RADIUS - 14;
+
+    if (t < 1.3) {
+      // Fase 1 (0.0s..1.3s): Corações rosa/vermelhos saltando em espiral da cabeça do Momó
+      const heartColors = ['#F472B6', '#EC4899', '#FB7185', '#F43F5E', '#F9A8D4'];
+      ctx.save();
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, VISUAL_HEAD_RADIUS + 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      for (let i = 0; i < 5; i++) {
+        const cycle = (t * 0.95 + i * 0.2) % 1;
+        const spiralAngle = cycle * Math.PI * 2.4 + i * 1.2;
+        const hx = fighter.x + Math.cos(spiralAngle) * (10 + cycle * 22);
+        const hy = baseY - cycle * 44;
+        ctx.save();
+        ctx.globalAlpha = Math.sin(cycle * Math.PI);
+        drawComicHeart(ctx, hx, hy, 7.5 + (i % 2) * 2.5, heartColors[i]);
+        ctx.restore();
+      }
+    } else {
+      // Fase 2 (1.3s..2.4s): Corações somem de repente e ele disfarça com suor/vergonha + "..." / "!"
+      const disguiseT = t - 1.3;
+      const bx = fighter.x;
+      const by = baseY - 14;
+
+      // Estouro rápido inicial dos corações (0..0.22s da fase 2)
+      if (disguiseT < 0.22) {
+        const popR = 14 + (disguiseT / 0.22) * 24;
+        ctx.save();
+        ctx.strokeStyle = `rgba(244, 114, 182, ${1 - disguiseT / 0.22})`;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(fighter.x, baseY - 16, popR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Balãozinho de disfarce "! ..." + gotinha de suor
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(bx - 24, by - 13, 48, 22, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#0F172A';
+      ctx.fillText('! ...', bx, by - 1.5);
+      ctx.restore();
+
+      drawComicSweatDrop(ctx, fighter.x + 24, fighter.y - 18 + Math.sin(disguiseT * 10) * 3, 0.95);
+      if (reaction.tag) {
+        drawReactionTagPill(ctx, bx, by - 22, reaction.tag, '#F472B6', '#FCE7F3');
+      }
+    }
+  },
+
+  anger: (ctx, fighter, reaction) => {
+    const t = reaction.elapsed;
+    const pulse = 1 + Math.sin(t * 16) * 0.16;
+    const vx = fighter.x + 18;
+    const vy = fighter.y - VISUAL_HEAD_RADIUS - 12;
+    ctx.save();
+    ctx.translate(vx, vy);
+    ctx.scale(pulse, pulse);
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(3, 3);
+      ctx.quadraticCurveTo(6, 6, 10, 3);
+      ctx.stroke();
+    }
+    ctx.restore();
+    if (reaction.tag) {
+      drawReactionTagPill(ctx, fighter.x, vy - 18, reaction.tag, '#EF4444', '#FEE2E2');
+    }
+  },
+
+  sweat: (ctx, fighter, reaction) => {
+    const t = reaction.elapsed;
+    const baseY = fighter.y - VISUAL_HEAD_RADIUS - 14;
+    for (let i = 0; i < 2; i++) {
+      const cycle = (t * 1.4 + i * 0.5) % 1;
+      drawComicSweatDrop(
+        ctx,
+        fighter.x + (i === 0 ? -18 : 18),
+        baseY + cycle * 18,
+        0.95 - cycle * 0.2
+      );
+    }
+    if (reaction.tag) {
+      drawReactionTagPill(ctx, fighter.x, baseY - 14, reaction.tag, '#38BDF8', '#E0F2FE');
+    }
+  },
+};
+
+function drawHeadReactionEffect(ctx: CanvasRenderingContext2D, fighter: Fighter): void {
+  const reaction = fighter.headReaction;
+  if (!reaction || fighter.stunTimer > 0) return;
+  const renderer = REACTION_RENDERERS[reaction.type];
+  if (renderer) {
+    renderer(ctx, fighter, reaction);
+  }
+}
+
 function drawFighter(
   ctx: CanvasRenderingContext2D,
   fighter: Fighter,
@@ -2242,6 +2546,27 @@ function drawFighter(
     ctx.translate(-fighter.x, -fighter.y);
   }
 
+  // Micro-movimentos corporais/cabeça das reações de nêmesis no início do round
+  if (fighter.headReaction && fighter.stunTimer <= 0) {
+    const r = fighter.headReaction;
+    if (r.type === 'fear' && r.elapsed >= 0.6) {
+      const microShake = Math.sin(r.elapsed * 58) * 3.2;
+      ctx.translate(microShake, 0);
+    } else if (r.type === 'disdain') {
+      const lean = Math.min(1, r.elapsed / 0.25);
+      ctx.translate(fighter.x - fighter.facing * 4 * lean, fighter.y);
+      ctx.rotate(-fighter.facing * 0.14 * lean);
+      ctx.translate(-fighter.x, -fighter.y);
+    } else if (r.type === 'secret_crush' && r.elapsed >= 1.3) {
+      const wobble = Math.sin((r.elapsed - 1.3) * 18) * 0.16;
+      ctx.translate(fighter.x, fighter.y);
+      ctx.rotate(wobble);
+      ctx.translate(-fighter.x, -fighter.y);
+    } else if (r.type === 'anger') {
+      ctx.translate(Math.sin(r.elapsed * 45) * 1.8, 0);
+    }
+  }
+
   // Easter egg de rivalidade (Cadu vs Bigode): ícone cômico de susto "!" e gotinha de suor acima da cabeça
   if (fighter.fearTimer > 0) {
     const bob = Math.sin(performance.now() * 0.022) * 3.5;
@@ -2271,6 +2596,8 @@ function drawFighter(
     ctx.stroke();
     ctx.restore();
   }
+
+  drawHeadReactionEffect(ctx, fighter);
 
   // Aura pulsante ao redor das luvas quando o Especial está PRONTO (100%)
   if (fighter.isSpecialReady && !isSpecialVisualActive && fighter.stunTimer <= 0) {
@@ -3354,6 +3681,7 @@ function createPreviewFighter(
     counterStunTimer: 0,
     hitFlashTimer: 0,
     fearTimer: 0,
+    headReaction: null,
     knockbackVx: 0,
     knockbackVy: 0,
     punchCooldownTimer: 0,
@@ -6315,6 +6643,30 @@ export function renderPostFightScreen(
     const winTag = winnerProfile?.tagline ? ` · ${winnerProfile.tagline.toUpperCase()}` : '';
     ctx.fillText(`${winnerStats.playerLabel}${winTag}`, dlgX + 14, dlgY + 42);
 
+    // Selo discreto "⚡ RIVALIDADE!" no canto superior direito da caixa quando a frase é de nêmesis
+    if (postFight.isNemesisQuote) {
+      const badgeW = 98;
+      const badgeH = 19;
+      const badgeX = dlgX + dlgW - badgeW - 10;
+      const badgeY = dlgY + 12;
+      ctx.save();
+      ctx.fillStyle = 'rgba(234, 88, 12, 0.25)';
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText('⚡ RIVALIDADE!', badgeX + badgeW / 2, badgeY + badgeH / 2 + 0.5);
+      ctx.restore();
+      ctx.textAlign = 'left';
+    }
+
     // Linha divisória da caixa de diálogo
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
     ctx.lineWidth = 1;
@@ -6435,6 +6787,45 @@ export function renderPostFightScreen(
     ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillStyle = '#94a3b8';
     ctx.fillText(`${loserStats.playerLabel} · ${loserStats.score} pts`, loseX + loseW / 2, loseY + 188);
+
+    // Balão de fala/pensamento acima do retrato headLose quando há loseQuote de nêmesis
+    if (postFight.loseQuote) {
+      ctx.save();
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      const bubbleW = loseW - 16;
+      const quoteLines = wrapCanvasText(ctx, `"${postFight.loseQuote}"`, bubbleW - 18, 2);
+      const bubbleH = quoteLines.length > 1 ? 34 : 22;
+      const bubbleX = loseX + 8;
+      const bubbleY = loseY - bubbleH - 12;
+
+      ctx.fillStyle = 'rgba(255, 251, 235, 0.96)';
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(bubbleX, bubbleY, bubbleW, bubbleH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pontinha do balão apontando para o retrato do perdedor
+      const tipX = loseX + loseW / 2;
+      const tipY = bubbleY + bubbleH;
+      ctx.beginPath();
+      ctx.moveTo(tipX - 6, tipY - 1);
+      ctx.lineTo(tipX, tipY + 7);
+      ctx.lineTo(tipX + 6, tipY - 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#7f1d1d';
+      const startY = bubbleY + (quoteLines.length > 1 ? 11 : bubbleH / 2 + 0.5);
+      for (let i = 0; i < quoteLines.length; i++) {
+        ctx.fillText(quoteLines[i], tipX, startY + i * 12, bubbleW - 14);
+      }
+      ctx.restore();
+    }
   }
 
   // 4. Painel de Resumo da Luta (Placar Final + Contagem de Golpes 1pt, 2pts e Especiais)

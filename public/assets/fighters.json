@@ -16,6 +16,20 @@
       "Na malandragem e na técnica, ninguém me pega!",
       "Achou que ia escapar do Soco da Vigarice?"
     ],
+    "nemesisReactions": {
+      "cadu": {
+        "introReaction": "fear",
+        "introDuration": 2.2,
+        "introTag": "AI, PALHAÇO NÃO!",
+        "winQuotes": [
+          "Ufa... acabou o pesadelo! Tira esse nariz de perto de mim!",
+          "Nem olhei pra maquiagem e ainda venci!"
+        ],
+        "loseQuotes": [
+          "Socorro! Alguém tira esse palhaço daqui!!"
+        ]
+      }
+    },
     "visualStyle": {
       "skinColor": "#e0a97d",
       "hairColor": "#94a3b8",
@@ -85,6 +99,17 @@
       "Hoje o bicho pegou pro seu lado!",
       "O urso acordou com fogo nas luvas!"
     ],
+    "nemesisReactions": {
+      "murim": {
+        "introReaction": "secret_crush",
+        "introDuration": 2.4,
+        "introTag": "NÃO É NADA...",
+        "winQuotes": [
+          "E-ei, não me entenda mal! Foi só uma luta!",
+          "Fiquei sem graça... quer dizer, que nocaute fácil!"
+        ]
+      }
+    },
     "visualStyle": {
       "skinColor": "#f1c9a5",
       "hairColor": "#5c3a21",
@@ -221,6 +246,18 @@
       "A coroa continua intacta e o bolso cheio!",
       "Elegância, brilho e uma chuva de ouro!"
     ],
+    "nemesisReactions": {
+      "cadu": {
+        "introReaction": "disdain",
+        "introDuration": 2.2,
+        "introTag": "QUE POBREZA...",
+        "winQuotes": [
+          "Que odor de pobreza no ringue... Alguém traga álcool em gel!",
+          "Volte pro seu picadeiro de lona furada, plebeu!",
+          "Ganhar de você nem paga o conserto da minha luva."
+        ]
+      }
+    },
     "visualStyle": {
       "skinColor": "#f0be97",
       "hairColor": "#7a5a3a",

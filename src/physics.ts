@@ -1,3 +1,5 @@
+import { getNemesisReaction, type NemesisIntroReaction, type NemesisReactionsMap } from './nemesis';
+
 export const WORLD_WIDTH = 800;
 export const WORLD_HEIGHT = 560;
 export const HUD_HEIGHT = 76;
@@ -146,6 +148,7 @@ export interface FighterProfile {
   armSprite?: string;
   winQuotes?: string[];
   nemesisWinQuotes?: string[];
+  nemesisReactions?: NemesisReactionsMap;
   visualStyle: VisualStyle;
   stats?: FighterStats;
   special: SpecialConfig;
@@ -213,6 +216,18 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       'Na malandragem e na técnica, ninguém me pega!',
       'Achou que ia escapar do Soco da Vigarice?',
     ],
+    nemesisReactions: {
+      cadu: {
+        introReaction: 'fear',
+        introDuration: 2.2,
+        introTag: 'AI, PALHAÇO NÃO!',
+        winQuotes: [
+          'Ufa... acabou o pesadelo! Tira esse nariz de perto de mim!',
+          'Nem olhei pra maquiagem e ainda venci!',
+        ],
+        loseQuotes: ['Socorro! Alguém tira esse palhaço daqui!!'],
+      },
+    },
     visualStyle: {
       skinColor: '#e0a97d',
       hairColor: '#94a3b8',
@@ -282,6 +297,17 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       'Hoje o bicho pegou pro seu lado!',
       'O urso acordou com fogo nas luvas!',
     ],
+    nemesisReactions: {
+      murim: {
+        introReaction: 'secret_crush',
+        introDuration: 2.4,
+        introTag: 'NÃO É NADA...',
+        winQuotes: [
+          'E-ei, não me entenda mal! Foi só uma luta!',
+          'Fiquei sem graça... quer dizer, que nocaute fácil!',
+        ],
+      },
+    },
     visualStyle: {
       skinColor: '#f1c9a5',
       hairColor: '#5c3a21',
@@ -418,6 +444,18 @@ export const DEFAULT_FIGHTER_PROFILES: readonly FighterProfile[] = [
       'A coroa continua intacta e o bolso cheio!',
       'Elegância, brilho e uma chuva de ouro!',
     ],
+    nemesisReactions: {
+      cadu: {
+        introReaction: 'disdain',
+        introDuration: 2.2,
+        introTag: 'QUE POBREZA...',
+        winQuotes: [
+          'Que odor de pobreza no ringue... Alguém traga álcool em gel!',
+          'Volte pro seu picadeiro de lona furada, plebeu!',
+          'Ganhar de você nem paga o conserto da minha luva.',
+        ],
+      },
+    },
     visualStyle: {
       skinColor: '#f0be97',
       hairColor: '#7a5a3a',
@@ -896,6 +934,8 @@ export interface PostFightState {
   p1: FighterMatchStats;
   p2: FighterMatchStats;
   quote: string;
+  loseQuote?: string;
+  isNemesisQuote?: boolean;
   animTime: number;
   selectedOption: number;
   mode: PostFightMode;
@@ -906,6 +946,13 @@ export interface PostFightState {
 }
 
 export type SpecialPhase = 'none' | 'windup' | 'active' | 'recovery';
+
+export interface HeadReactionEffect {
+  type: NemesisIntroReaction;
+  elapsed: number;
+  duration: number;
+  tag?: string;
+}
 
 export interface Fighter {
   id: 1 | 2;
@@ -923,6 +970,8 @@ export interface Fighter {
   hitFlashTimer: number;
   /** Easter egg de susto/suor (ex.: Bigode enfrentando seu nêmesis Cadu). */
   fearTimer: number;
+  /** Reação modular de Nêmesis / Rivalidade exibida acima da cabeça no início da luta. */
+  headReaction: HeadReactionEffect | null;
   knockbackVx: number;
   knockbackVy: number;
   punchCooldownTimer: number;
@@ -1101,6 +1150,7 @@ function createFighter(id: 1 | 2, profile: FighterProfile): Fighter {
     counterStunTimer: 0,
     hitFlashTimer: 0,
     fearTimer: 0,
+    headReaction: null,
     knockbackVx: 0,
     knockbackVy: 0,
     punchCooldownTimer: 0,
@@ -1142,8 +1192,30 @@ export function createInitialGameState(
 ): GameState {
   const p1Profile = profiles ? profiles[0] : DEFAULT_FIGHTER_PROFILES[0];
   const p2Profile = profiles ? profiles[1] : DEFAULT_FIGHTER_PROFILES[1];
+  const p1 = createFighter(1, p1Profile);
+  const p2 = createFighter(2, p2Profile);
+
+  const p1Nemesis = getNemesisReaction(p1Profile, p2Profile.id);
+  if (p1Nemesis?.introReaction) {
+    p1.headReaction = {
+      type: p1Nemesis.introReaction,
+      elapsed: 0,
+      duration: p1Nemesis.introDuration ?? 2.4,
+      tag: p1Nemesis.introTag,
+    };
+  }
+  const p2Nemesis = getNemesisReaction(p2Profile, p1Profile.id);
+  if (p2Nemesis?.introReaction) {
+    p2.headReaction = {
+      type: p2Nemesis.introReaction,
+      elapsed: 0,
+      duration: p2Nemesis.introDuration ?? 2.4,
+      tag: p2Nemesis.introTag,
+    };
+  }
+
   return {
-    fighters: [createFighter(1, p1Profile), createFighter(2, p2Profile)],
+    fighters: [p1, p2],
     timeRemaining: MATCH_DURATION_SECONDS,
     status: 'playing',
     winnerId: 0,
@@ -2450,6 +2522,12 @@ function stepFighter(
   }
   if (fighter.fearTimer > 0) {
     fighter.fearTimer = Math.max(0, fighter.fearTimer - dt);
+  }
+  if (fighter.headReaction) {
+    fighter.headReaction.elapsed += dt;
+    if (fighter.headReaction.elapsed >= fighter.headReaction.duration) {
+      fighter.headReaction = null;
+    }
   }
   if (fighter.punchCooldownTimer > 0) {
     fighter.punchCooldownTimer = Math.max(0, fighter.punchCooldownTimer - dt);
