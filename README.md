@@ -185,24 +185,46 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o crab-boxing-
 
 Flags úteis ao executar o binário: `-port 8080` (alterar porta), `-server` (rodar apenas o servidor LAN sem abrir janela) e `-debug` (habilitar DevTools).
 
-## Empacotamento de Releases (Linux `.tar.gz` e Windows `.zip`)
+## Empacotamento de Releases (Linux `.tar.gz`, Windows `.zip` e macOS Apple Silicon `.tar.gz`)
 
-Para gerar pacotes prontos para distribuição em `dist-release/` (contendo executável, ícones e scripts de instalação/desinstalação):
+Os pacotes prontos para download (gerados localmente em `dist-release/` ou publicados automaticamente via GitHub Releases) incluem:
+
+- **Linux (64-bit):** `crab-boxing-linux-amd64.tar.gz` (inclui `install.sh` / `uninstall.sh` e ícones).
+- **Windows (64-bit):** `crab-boxing-windows-amd64.zip` (inclui `Instalar.bat` / `uninstall.ps1` e ícone).
+- **macOS (Apple Silicon — M1/M2/M3/M4):** `crab-boxing-macos-arm64.tar.gz` (inclui script de liberação do Gatekeeper e instruções rápidas).
+- **Android:** `.apk` pronto para instalação.
+- **Integridade:** `SHA256SUMS.txt` (gerado automaticamente na release).
+
+Para gerar os pacotes localmente em `dist-release/`:
 
 ```bash
-# Gera ambos: crab-boxing-linux-amd64.tar.gz e crab-boxing-windows-amd64.zip
+# Gera todos: Linux (.tar.gz), Windows (.zip) e macOS Apple Silicon (.tar.gz)
 make package
 
 # Ou individualmente:
 make package-linux
 make package-windows
+make package-macos
+
+# Ou apenas compilar o binário macOS Apple Silicon (darwin/arm64):
+make build-macos-arm64
 ```
 
 No Windows (PowerShell):
 
 ```powershell
 .\scripts\package-releases.ps1 -Target all
-# ou -Target linux | -Target windows
+# ou -Target linux | -Target windows | -Target macos
+```
+
+### macOS Apple Silicon (Gatekeeper)
+
+Como o binário `crab-boxing-macos-arm64` é distribuído sem assinatura paga da Apple Developer, o pacote `crab-boxing-macos-arm64.tar.gz` inclui `jogar-macos.sh`, `install-macos.command`, `uninstall-macos.sh` e `LEIA-ME-MACOS.txt`. Na primeira execução, basta abrir o Terminal na pasta extraída e rodar:
+
+```bash
+bash jogar-macos.sh
+# ou manualmente:
+xattr -d com.apple.quarantine ./crab-boxing-macos-arm64 && chmod +x ./crab-boxing-macos-arm64 && ./crab-boxing-macos-arm64
 ```
 
 ## Instalação no Sistema (Ícone + Atalho no Menu)

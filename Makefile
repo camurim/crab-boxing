@@ -1,4 +1,4 @@
-.PHONY: install dev typecheck build-web build-go build build-all package package-linux package-windows release run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
+.PHONY: install dev typecheck build-web build-go build-macos-arm64 build build-all package package-linux package-windows package-macos release run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
 
 install:
 	npm install
@@ -15,6 +15,12 @@ build-web:
 build-go:
 	./scripts/build-go.sh
 
+build-macos-arm64: build-web
+	@mkdir -p dist-release
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(shell command -v go || echo /usr/local/go/bin/go) build -ldflags="-s -w" -o dist-release/crab-boxing-macos-arm64 .
+	@chmod 755 dist-release/crab-boxing-macos-arm64
+	@echo "[build-macos-arm64] Binário gerado: dist-release/crab-boxing-macos-arm64"
+
 build: build-all
 
 build-all:
@@ -28,6 +34,9 @@ package-linux:
 
 package-windows:
 	./scripts/package-releases.sh windows
+
+package-macos:
+	./scripts/package-releases.sh macos
 
 release:
 	@if [ -z "$(TAG)" ]; then \

@@ -18,6 +18,7 @@ export const DEFAULT_CHANGELOG: ChangelogData = {
       date: '2026-12',
       title: 'Modo Rogue-Lite, Nêmesis, Novo Elenco & Multiplataforma',
       highlights: [
+        'Suporte oficial a macOS Apple Silicon (darwin/arm64): cross-compilação Pure Go (CGO_ENABLED=0) e empacotamento crab-boxing-macos-arm64.tar.gz com script jogar-macos.sh para liberar o Gatekeeper automaticamente!',
         'Novo Modo Rogue-Lite (10 fases progressivas): ganhe pontos de desempenho com Bônus de Nêmesis (+120 pts), compre buffs temporários (Café, BlueBull, Feijoada, Água de Coco e mais) e evolua cada lutador na Loja Permanente (até 6 slots, desconto, reroll, Segunda Chance e desbloqueio do 2º Golpe Especial)!',
         'Sistema modular de Nêmesis / Rivalidades: reações animadas e sonoras no início do round (susto e suor frio do Bigode contra Cadu, desprezo do Juju, corações e disfarce do Momó contra Murim) e falas exclusivas de vitória e derrota!',
         'Novo segredo retrô na Tela de Seleção: dizem que um backdoor escondido no canto da tela (homenagem a 1995/1980) destrava um lutador clássico monocromático com Portal Temporal e dois Especiais exclusivos!',

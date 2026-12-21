@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist-release"
-TARGET="${1:-all}" # all | linux | windows
+TARGET="${1:-all}" # all | linux | windows | macos
 
 cd "${ROOT_DIR}"
 
@@ -218,6 +218,59 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
   echo "[package-windows] Gerado: ${archive}"
 }
 
+package_macos() {
+  local stage_root="${OUT_DIR}/_stage_macos"
+  local pkg_dir="${stage_root}/crab-boxing-macos-arm64"
+  local archive="${OUT_DIR}/crab-boxing-macos-arm64.tar.gz"
+
+  rm -rf "${stage_root}" "${archive}"
+  mkdir -p "${pkg_dir}"
+
+  echo "[package-macos] Compilando binário macOS Apple Silicon (darwin/arm64)..."
+  CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "${GO_BIN}" build -ldflags="-s -w" -o "${pkg_dir}/crab-boxing-macos-arm64" .
+  chmod 755 "${pkg_dir}/crab-boxing-macos-arm64"
+
+  cp "${SCRIPT_DIR}/jogar-macos.sh" "${pkg_dir}/jogar-macos.sh"
+  cp "${SCRIPT_DIR}/install-macos.command" "${pkg_dir}/install-macos.command"
+  cp "${SCRIPT_DIR}/uninstall-macos.sh" "${pkg_dir}/uninstall-macos.sh"
+  chmod 755 "${pkg_dir}/jogar-macos.sh" "${pkg_dir}/install-macos.command" "${pkg_dir}/uninstall-macos.sh"
+
+  cat > "${pkg_dir}/LEIA-ME-MACOS.txt" <<'EOF'
+CRAB BOXING — Versão macOS Apple Silicon (M1 / M2 / M3 / M4 - arm64)
+====================================================================
+
+Como o executável é distribuído fora da App Store (sem assinatura paga
+da Apple Developer), o macOS aplica a quarentena do Gatekeeper ao baixar
+o arquivo pela internet. Siga os 3 passos abaixo na primeira execução:
+
+PASSO 1: Extraia este arquivo .tar.gz (basta dar duplo clique no Finder).
+PASSO 2: Abra o Terminal na pasta extraída (clique com o botão direito na
+         pasta -> "Novo Terminal na Pasta").
+PASSO 3: Execute o script de liberação e abertura:
+
+    bash jogar-macos.sh
+
+Ou, se preferir rodar o comando manualmente em uma única linha:
+
+    xattr -d com.apple.quarantine ./crab-boxing-macos-arm64 && chmod +x ./crab-boxing-macos-arm64 && ./crab-boxing-macos-arm64
+
+Instalação opcional (cria atalho em ~/Applications/CrabBoxing e na Mesa):
+    bash install-macos.command
+
+Desinstalação:
+    bash uninstall-macos.sh
+
+Flags opcionais:
+    ./crab-boxing-macos-arm64 -port 8080   (alterar porta do servidor LAN)
+    ./crab-boxing-macos-arm64 -server      (rodar apenas como servidor LAN)
+EOF
+
+  echo "[package-macos] Empacotando ${archive}..."
+  tar -czf "${archive}" -C "${stage_root}" "crab-boxing-macos-arm64"
+  rm -rf "${stage_root}"
+  echo "[package-macos] Gerado: ${archive}"
+}
+
 case "${TARGET}" in
   linux)
     package_linux
@@ -225,12 +278,16 @@ case "${TARGET}" in
   windows)
     package_windows
     ;;
+  macos)
+    package_macos
+    ;;
   all)
     package_linux
     package_windows
+    package_macos
     ;;
   *)
-    echo "Uso: $0 [all|linux|windows]" >&2
+    echo "Uso: $0 [all|linux|windows|macos]" >&2
     exit 1
     ;;
 esac

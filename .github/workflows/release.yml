@@ -21,7 +21,12 @@ permissions:
 
 jobs:
   build-desktop:
-    name: Build & Package (Linux + Windows)
+    name: Build & Package (Linux + Windows + macOS Apple Silicon)
+    # Nota: como o projeto usa 100% Go puro (CGO_ENABLED=0), a cross-compilação para
+    # macOS Apple Silicon (darwin/arm64) roda em ubuntu-latest em poucos segundos, sem
+    # consumir cota extra de minutos de runner macOS. Caso o projeto passe a exigir
+    # CGO_ENABLED=1 ou assinatura ad-hoc (`codesign --sign -`) no futuro, basta criar
+    # um job separado com `runs-on: macos-latest`.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -48,7 +53,7 @@ jobs:
       - name: Run Go tests
         run: go test -v ./...
 
-      - name: Package Linux and Windows releases
+      - name: Package Linux, Windows and macOS Apple Silicon (darwin/arm64) releases
         run: ./scripts/package-releases.sh all
 
       - name: Upload desktop artifacts
@@ -58,6 +63,7 @@ jobs:
           path: |
             dist-release/crab-boxing-linux-amd64.tar.gz
             dist-release/crab-boxing-windows-amd64.zip
+            dist-release/crab-boxing-macos-arm64.tar.gz
           if-no-files-found: error
 
   build-android:
@@ -234,6 +240,7 @@ jobs:
               "### Downloads",
               "- **Linux (64-bit):** `crab-boxing-linux-amd64.tar.gz` (inclui `install.sh` / `uninstall.sh`)",
               "- **Windows (64-bit):** `crab-boxing-windows-amd64.zip` (inclui `Instalar.bat` / `uninstall.ps1`)",
+              "- **macOS (Apple Silicon — M1/M2/M3/M4):** `crab-boxing-macos-arm64.tar.gz` (inclui script de liberação do Gatekeeper e instruções rápidas)",
               "- **Android:** `.apk` pronto para instalação",
               "- **Manual:** `LEIA-ME-E-NOVIDADES-Crab-Boxing.docx`",
               "- **Integridade:** `SHA256SUMS.txt`",
