@@ -11,10 +11,10 @@ export interface ChangelogData {
 }
 
 export const DEFAULT_CHANGELOG: ChangelogData = {
-  currentVersion: 'v0.1.1',
+  currentVersion: 'v0.1.3',
   releases: [
     {
-      version: 'v0.1.1',
+      version: 'v0.1.3',
       date: '2026-12',
       title: 'Modo Rogue-Lite, Nêmesis, Novo Elenco & Multiplataforma',
       highlights: [
@@ -36,17 +36,7 @@ export const DEFAULT_CHANGELOG: ChangelogData = {
         'Limpeza completa dos Especiais (cancelSpecial): zero vazamento visual após interrupção ou fim de round.',
         'Modo História (World Warrior) e novos lutadores com golpes especiais únicos (como o Soco da Riqueza do Juju).',
       ],
-    },
-    {
-      version: 'v1.3',
-      date: '2026-12',
-      title: 'Golpes Especiais & Modo Campeonato LAN',
-      highlights: [
-        'Barra de Especial (0–100%), hit-stop dramático com banner e animações exclusivas por lutador.',
-        'Modo Campeonato Local e LAN (4 a 8 participantes) com chaves automáticas, BYEs, espectadores e Pódio.',
-        'Interface responsiva com Tela Cheia, Gamepad API e releases empacotados para Linux e Windows.',
-      ],
-    },
+    }
   ],
 };
 
