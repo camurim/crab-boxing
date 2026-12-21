@@ -190,7 +190,8 @@ Flags úteis ao executar o binário: `-port 8080` (alterar porta), `-server` (ro
 Os pacotes prontos para download (gerados localmente em `dist-release/` ou publicados automaticamente via GitHub Releases) incluem:
 
 - **Linux (64-bit):** `crab-boxing-linux-amd64.tar.gz` (inclui `install.sh` / `uninstall.sh` e ícones).
-- **Windows (64-bit):** `crab-boxing-windows-amd64.zip` (inclui `Instalar.bat` / `uninstall.ps1` e ícone).
+- **Windows (Instalador 64-bit — Recomendado):** `crab-boxing-windows-amd64-setup.exe` (instalador NSIS guiado com ícone, Menu Iniciar, Área de Trabalho e desinstalador).
+- **Windows (Portátil 64-bit):** `crab-boxing-windows-amd64.zip` (inclui `Instalar.bat` / `uninstall.ps1` e ícone).
 - **macOS (Apple Silicon — M1/M2/M3/M4):** `crab-boxing-macos-arm64.tar.gz` (inclui script de liberação do Gatekeeper e instruções rápidas).
 - **Android:** `.apk` pronto para instalação.
 - **Integridade:** `SHA256SUMS.txt` (gerado automaticamente na release).
@@ -204,6 +205,7 @@ make package
 # Ou individualmente:
 make package-linux
 make package-windows
+make package-windows-installer # requer NSIS (makensis): sudo apt install nsis
 make package-macos
 
 # Ou apenas compilar o binário macOS Apple Silicon (darwin/arm64):

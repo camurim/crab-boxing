@@ -214,6 +214,15 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.write(full, os.path.relpath(full, stage))
 "
   fi
+  if command -v makensis >/dev/null 2>&1; then
+    "${SCRIPT_DIR}/package-windows-installer.sh" \
+      --skip-web \
+      --from-exe "${pkg_dir}/crab-boxing.exe" \
+      --out "${OUT_DIR}"
+  else
+    echo "[package-windows] Nota: 'makensis' (NSIS) não encontrado; pulando geracao do instalador .exe (instale com 'sudo apt install nsis')."
+  fi
+
   rm -rf "${stage_root}"
   echo "[package-windows] Gerado: ${archive}"
 }

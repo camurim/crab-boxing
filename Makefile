@@ -1,4 +1,4 @@
-.PHONY: install dev typecheck build-web build-go build-macos-arm64 build build-all package package-linux package-windows package-macos release run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
+.PHONY: install dev typecheck build-web build-go build-macos-arm64 build build-all package package-linux package-windows package-windows-installer package-macos release run preview install-linux uninstall-linux android-sync android-apk-debug android-apk-release android-apk android-install android-install-only android-install-release android-clean update-docs clean
 
 install:
 	npm install
@@ -34,6 +34,9 @@ package-linux:
 
 package-windows:
 	./scripts/package-releases.sh windows
+
+package-windows-installer:
+	./scripts/package-windows-installer.sh
 
 package-macos:
 	./scripts/package-releases.sh macos

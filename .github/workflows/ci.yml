@@ -39,3 +39,10 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dev/null .
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o /dev/null .
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o /dev/null .
+
+      - name: Verify NSIS Windows installer build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+          chmod +x scripts/package-windows-installer.sh
+          ./scripts/package-windows-installer.sh --skip-web

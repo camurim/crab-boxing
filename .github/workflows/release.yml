@@ -53,7 +53,12 @@ jobs:
       - name: Run Go tests
         run: go test -v ./...
 
-      - name: Package Linux, Windows and macOS Apple Silicon (darwin/arm64) releases
+      - name: Install NSIS (makensis) for Windows installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+
+      - name: Package Linux, Windows (.zip + NSIS setup .exe) and macOS Apple Silicon (darwin/arm64) releases
         run: ./scripts/package-releases.sh all
 
       - name: Upload desktop artifacts
@@ -63,6 +68,7 @@ jobs:
           path: |
             dist-release/crab-boxing-linux-amd64.tar.gz
             dist-release/crab-boxing-windows-amd64.zip
+            dist-release/crab-boxing-windows-amd64-setup.exe
             dist-release/crab-boxing-macos-arm64.tar.gz
           if-no-files-found: error
 
@@ -238,8 +244,9 @@ jobs:
 
           lines.extend([
               "### Downloads",
+              "- **Windows (Instalador 64-bit — Recomendado):** `crab-boxing-windows-amd64-setup.exe` (instalação guiada com ícone, Menu Iniciar, Área de Trabalho e desinstalador)",
+              "- **Windows (Portátil 64-bit):** `crab-boxing-windows-amd64.zip` (inclui `Instalar.bat` / `uninstall.ps1`)",
               "- **Linux (64-bit):** `crab-boxing-linux-amd64.tar.gz` (inclui `install.sh` / `uninstall.sh`)",
-              "- **Windows (64-bit):** `crab-boxing-windows-amd64.zip` (inclui `Instalar.bat` / `uninstall.ps1`)",
               "- **macOS (Apple Silicon — M1/M2/M3/M4):** `crab-boxing-macos-arm64.tar.gz` (inclui script de liberação do Gatekeeper e instruções rápidas)",
               "- **Android:** `.apk` pronto para instalação",
               "- **Manual:** `LEIA-ME-E-NOVIDADES-Crab-Boxing.docx`",
