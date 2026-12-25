@@ -459,6 +459,27 @@ function bootstrap(): void {
   }
 
   const ctx = setupCanvas(canvas);
+
+  // Heartbeat leve para o launcher desktop Go (evita encerramento prematuro quando
+  // o Edge no Windows delega a janela para um processo em segundo plano na 1ª execução)
+  const isLocalDesktopHost =
+    window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+  if (isLocalDesktopHost) {
+    const sendDesktopPing = (): void => {
+      void fetch('./__crab_ping', { method: 'GET', cache: 'no-store' }).catch(() => {});
+    };
+    const sendDesktopBye = (): void => {
+      try {
+        navigator.sendBeacon?.('./__crab_bye');
+      } catch {
+        // Ignora em ambientes sem suporte a sendBeacon
+      }
+    };
+    sendDesktopPing();
+    window.setInterval(sendDesktopPing, 2000);
+    window.addEventListener('pagehide', sendDesktopBye);
+  }
+
   const audio = new ArcadeAudio();
   const assets = new AssetManager();
   const gamepads = new GamepadPoller();

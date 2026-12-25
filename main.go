@@ -1,25 +1,246 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
 
 //go:embed web/dist/*
 var embeddedDist embed.FS
+
+const (
+	healthCheckTimeout     = 15 * time.Second
+	healthCheckInterval    = 250 * time.Millisecond
+	healthCheckSettleDelay = 200 * time.Millisecond
+
+	// Quando o Edge/Chrome no Windows repassa a janela a outro processo e encerra o
+	// processo lançador em < 4s, o servidor permanece ativo acompanhando o heartbeat.
+	handoffInitialConnectTimeout = 30 * time.Second
+	handoffIdleTimeout           = 7 * time.Second
+)
+
+// clientSession rastreia atividade da janela do jogo (/__crab_ping e /__crab_bye)
+// para evitar que o servidor HTTP encerre prematuramente quando o Edge no Windows
+// delega a janela para um processo em segundo plano e retorna exit code 0.
+type clientSession struct {
+	connected    atomic.Bool
+	closedByPage atomic.Bool
+	lastSeenNano atomic.Int64
+	byeCh        chan struct{}
+}
+
+func newClientSession() *clientSession {
+	return &clientSession{
+		byeCh: make(chan struct{}),
+	}
+}
+
+func (s *clientSession) MarkActivity() {
+	s.connected.Store(true)
+	s.lastSeenNano.Store(time.Now().UnixNano())
+}
+
+func (s *clientSession) MarkBye() {
+	if s.closedByPage.CompareAndSwap(false, true) {
+		close(s.byeCh)
+	}
+}
+
+func (s *clientSession) WaitUntilClosed(ctx context.Context, connectTimeout, idleTimeout time.Duration) {
+	if connectTimeout <= 0 {
+		connectTimeout = handoffInitialConnectTimeout
+	}
+	if idleTimeout <= 0 {
+		idleTimeout = handoffIdleTimeout
+	}
+
+	start := time.Now()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.byeCh:
+			// Pequena pausa para evitar encerrar durante um reload rápido (F5)
+			select {
+			case <-time.After(350 * time.Millisecond):
+				return
+			case <-ctx.Done():
+				return
+			}
+		case <-ticker.C:
+			if !s.connected.Load() {
+				if time.Since(start) >= connectTimeout {
+					return
+				}
+				continue
+			}
+			lastSeen := time.Unix(0, s.lastSeenNano.Load())
+			if time.Since(lastSeen) >= idleTimeout {
+				return
+			}
+		}
+	}
+}
+
+// waitForServerReady realiza polling HTTP leve (HEAD/GET) em url até o servidor
+// responder com sucesso (2xx/3xx), evitando que o navegador abra antes do servidor
+// local estar pronto (ex: varredura inicial do Windows Defender / Firewall).
+func waitForServerReady(
+	ctx context.Context,
+	url string,
+	timeout, interval, settleDelay time.Duration,
+	serverErrCh <-chan error,
+) error {
+	if interval <= 0 {
+		interval = healthCheckInterval
+	}
+	if timeout <= 0 {
+		timeout = healthCheckTimeout
+	}
+
+	// Proxy: nil evita que proxies corporativos interceptem requisições para 127.0.0.1
+	client := &http.Client{
+		Timeout: 1 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+		},
+	}
+
+	checkOnce := func(reqCtx context.Context) error {
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, url, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("X-CrabBoxing-Healthcheck", "1")
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+
+		if resp.StatusCode == http.StatusMethodNotAllowed {
+			reqGet, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
+			if err != nil {
+				return err
+			}
+			reqGet.Header.Set("X-CrabBoxing-Healthcheck", "1")
+			respGet, err := client.Do(reqGet)
+			if err != nil {
+				return err
+			}
+			_, _ = io.Copy(io.Discard, respGet.Body)
+			_ = respGet.Body.Close()
+			if respGet.StatusCode >= 200 && respGet.StatusCode < 400 {
+				return nil
+			}
+			return fmt.Errorf("status HTTP inesperado: %d", respGet.StatusCode)
+		}
+
+		if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			return nil
+		}
+		return fmt.Errorf("status HTTP inesperado: %d", resp.StatusCode)
+	}
+
+	deadlineCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var lastErr error
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		if err := checkOnce(deadlineCtx); err == nil {
+			if settleDelay > 0 {
+				select {
+				case <-time.After(settleDelay):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		} else {
+			lastErr = err
+		}
+
+		select {
+		case srvErr := <-serverErrCh:
+			if srvErr != nil {
+				return fmt.Errorf("o servidor local falhou ao iniciar: %w", srvErr)
+			}
+		case <-ctx.Done():
+			return fmt.Errorf("inicialização cancelada pelo usuário: %w", ctx.Err())
+		case <-deadlineCtx.Done():
+			return fmt.Errorf(
+				"tempo limite de %s excedido aguardando o servidor local em %s (último erro: %v)",
+				timeout, url, lastErr,
+			)
+		case <-ticker.C:
+		}
+	}
+}
+
+func shutdownServer(srv *http.Server) {
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+	}
+}
+
+func attachSessionEndpoints(mux *http.ServeMux, distFS fs.FS, session *clientSession) {
+	mux.HandleFunc("/__crab_ping", func(w http.ResponseWriter, r *http.Request) {
+		if session != nil {
+			session.MarkActivity()
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/__crab_bye", func(w http.ResponseWriter, r *http.Request) {
+		if session != nil {
+			session.MarkBye()
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Arquivos estáticos embutidos do front-end (web/dist/)
+	fileServer := http.FileServer(http.FS(distFS))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Ignora o health-check interno (Header X-CrabBoxing-Healthcheck) para não contar como cliente
+		if session != nil && r.Header.Get("X-CrabBoxing-Healthcheck") == "" {
+			session.MarkActivity()
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+}
 
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
@@ -297,10 +518,11 @@ func main() {
 	}
 
 	localIP := detectLocalIP()
-	localURL := fmt.Sprintf("http://localhost:%d", port)
+	localURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	lanURL := fmt.Sprintf("http://%s:%d", localIP, port)
 	wsURL := fmt.Sprintf("ws://%s:%d/ws", localIP, port)
 
+	session := newClientSession()
 	room := &lanRoom{}
 	tHub := newTournamentHub()
 	mux := http.NewServeMux()
@@ -521,11 +743,12 @@ func main() {
 		}
 	})
 
-	// Arquivos estáticos embutidos do front-end (web/dist/)
-	fileServer := http.FileServer(http.FS(distFS))
-	mux.Handle("/", fileServer)
+	attachSessionEndpoints(mux, distFS, session)
 
 	srv := &http.Server{Handler: mux}
+
+	appCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 
 	fmt.Println("==========================================")
 	fmt.Println("  CRAB BOXING — Aplicativo Desktop & LAN")
@@ -536,23 +759,42 @@ func main() {
 
 	if *serverOnlyFlag {
 		fmt.Println("Modo servidor dedicado ativo (-server). Pressione Ctrl+C para encerrar.")
+		go func() {
+			<-appCtx.Done()
+			shutdownServer(srv)
+		}()
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("Erro ao iniciar servidor HTTP: %v", err)
 		}
 		return
 	}
 
+	serverErrCh := make(chan error, 1)
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("Erro no servidor HTTP: %v", err)
+			serverErrCh <- err
 		}
 	}()
+	defer shutdownServer(srv)
 
-	if err := runDesktopWindow(localURL, *debugFlag); err != nil {
-		log.Printf("Aviso: %v", err)
-		fmt.Printf("Servidor continua ativo. Acesse manualmente: %s\n", localURL)
-		select {}
+	fmt.Printf("Aguardando servidor local responder em %s...\n", localURL)
+	if err := waitForServerReady(
+		appCtx,
+		localURL,
+		healthCheckTimeout,
+		healthCheckInterval,
+		healthCheckSettleDelay,
+		serverErrCh,
+	); err != nil {
+		fmt.Fprintf(os.Stderr, "\n[ERRO] Não foi possível iniciar o servidor local do Crab Boxing:\n  %v\n", err)
+		fmt.Fprintf(os.Stderr, "Verifique se o Firewall/Antivírus bloqueou a porta %d e tente novamente.\n", port)
+		shutdownServer(srv)
+		os.Exit(1)
 	}
 
-	_ = srv.Close()
+	if err := runDesktopWindow(appCtx, localURL, *debugFlag, session); err != nil {
+		log.Printf("Aviso: %v", err)
+		fmt.Printf("Servidor continua ativo. Acesse manualmente: %s (Pressione Ctrl+C para encerrar)\n", localURL)
+		<-appCtx.Done()
+	}
 }

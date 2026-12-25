@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -122,7 +123,7 @@ func findAppRuntimes() []string {
 	return found
 }
 
-func launchChromiumRuntime(runtimeBin, url string, debug bool) error {
+func launchChromiumRuntime(ctx context.Context, runtimeBin, url string, debug bool, session *clientSession) error {
 	profileDir, err := os.MkdirTemp("", "crab-boxing-window-*")
 	if err != nil {
 		return fmt.Errorf("erro ao criar perfil temporário da janela: %w", err)
@@ -136,6 +137,8 @@ func launchChromiumRuntime(runtimeBin, url string, debug bool) error {
 		"--class=crab-boxing",
 		"--no-first-run",
 		"--no-default-browser-check",
+		"--no-service-autorun",
+		"--disable-background-mode",
 		"--disable-extensions",
 		"--disable-sync",
 		"--disable-background-networking",
@@ -158,6 +161,7 @@ func launchChromiumRuntime(runtimeBin, url string, debug bool) error {
 		cmd.Stderr = outputBuf
 	}
 
+	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("erro ao iniciar %s: %w", runtimeBin, err)
 	}
@@ -169,10 +173,20 @@ func launchChromiumRuntime(runtimeBin, url string, debug bool) error {
 		}
 		return fmt.Errorf("falha ao executar %s (%w; execute com -debug para mais detalhes)", runtimeBin, err)
 	}
+
+	// No Windows (especialmente na 1ª execução pós-instalação com Edge Startup Boost / Defender),
+	// o msedge.exe inicial delega a janela para outro processo e encerra imediatamente com exit 0.
+	// Se encerrarmos o servidor HTTP agora, o Edge abre e mostra "Não é possível acessar 127.0.0.1".
+	// Mantemos o servidor vivo acompanhando o heartbeat (/__crab_ping e /__crab_bye) até a janela fechar.
+	if session != nil && time.Since(start) < 4*time.Second {
+		log.Printf("Navegador delegou a janela para processo em segundo plano; mantendo servidor ativo até a janela ser fechada...")
+		session.WaitUntilClosed(ctx, handoffInitialConnectTimeout, handoffIdleTimeout)
+	}
+
 	return nil
 }
 
-func runDesktopWindow(url string, debug bool) error {
+func runDesktopWindow(ctx context.Context, url string, debug bool, session *clientSession) error {
 	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return fmt.Errorf("nenhuma sessão gráfica detectada (DISPLAY e WAYLAND_DISPLAY vazios); execute em uma sessão X11/Wayland ou use -server")
 	}
@@ -182,7 +196,7 @@ func runDesktopWindow(url string, debug bool) error {
 
 	for _, runtimeBin := range runtimes {
 		start := time.Now()
-		err := launchChromiumRuntime(runtimeBin, url, debug)
+		err := launchChromiumRuntime(ctx, runtimeBin, url, debug, session)
 		if err == nil {
 			return nil
 		}
@@ -249,5 +263,10 @@ func runDesktopWindow(url string, debug bool) error {
 	}
 
 	fmt.Printf("Aberto no navegador padrão (%s). Pressione Ctrl+C para encerrar.\n", url)
-	select {}
+	if session != nil {
+		session.WaitUntilClosed(ctx, handoffInitialConnectTimeout, handoffIdleTimeout)
+		return nil
+	}
+	<-ctx.Done()
+	return nil
 }

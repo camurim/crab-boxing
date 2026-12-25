@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,7 +36,7 @@ func TestLaunchChromiumRuntimeCapturesStderrOnFailure(t *testing.T) {
 		t.Fatalf("failed to write fake browser: %v", err)
 	}
 
-	err := launchChromiumRuntime(fakeBrowser, "http://localhost:8080", false)
+	err := launchChromiumRuntime(context.Background(), fakeBrowser, "http://127.0.0.1:8080", false, nil)
 	if err == nil {
 		t.Fatal("expected error from failing fake browser, got nil")
 	}
@@ -55,7 +56,7 @@ func TestRunDesktopWindowWithoutDisplayOnLinux(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
 
-	err := runDesktopWindow("http://localhost:8080", false)
+	err := runDesktopWindow(context.Background(), "http://127.0.0.1:8080", false, nil)
 	if err == nil {
 		t.Fatal("expected error when DISPLAY and WAYLAND_DISPLAY are empty")
 	}
